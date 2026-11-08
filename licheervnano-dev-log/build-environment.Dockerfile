@@ -21,3 +21,7 @@ RUN ldconfig && apt update -y && \
 
 RUN echo en_US.UTF-8 UTF-8 >> /etc/locale.gen
 RUN locale-gen
+
+RUN apt-get update && apt-get install -y bzip2 ripgrep
+
+ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8

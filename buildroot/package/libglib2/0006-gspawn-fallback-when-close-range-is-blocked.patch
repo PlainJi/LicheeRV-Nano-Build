@@ -1,0 +1,41 @@
+Subject: [PATCH] gspawn: fall back when close_range is blocked
+
+Some container seccomp policies reject close_range with EPERM even when
+the host kernel supports it. Treat that case like an unavailable syscall
+and use the existing fdwalk implementation. Both paths still close or
+mark all requested file descriptors without relaxing container isolation.
+
+Upstream: Not submitted (container compatibility)
+---
+ glib/gspawn.c | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/glib/gspawn.c b/glib/gspawn.c
+--- a/glib/gspawn.c
++++ b/glib/gspawn.c
+@@ -1597,9 +1597,9 @@ safe_fdwalk_set_cloexec (int lowfd)
+    * present in FreeBSD.
+    *
+    * Handle ENOSYS in case it’s supported in libc but not the kernel; if so,
+-   * fall back to safe_fdwalk(). Handle EINVAL in case `CLOSE_RANGE_CLOEXEC`
+-   * is not supported. */
++   * fall back to safe_fdwalk(). Handle EPERM if a sandbox blocks the call,
++   * and EINVAL in case `CLOSE_RANGE_CLOEXEC` is not supported. */
+   ret = close_range (lowfd, G_MAXUINT, CLOSE_RANGE_CLOEXEC);
+-  if (ret == 0 || !(errno == ENOSYS || errno == EINVAL))
++  if (ret == 0 || !(errno == ENOSYS || errno == EINVAL || errno == EPERM))
+     return ret;
+ #endif  /* HAVE_CLOSE_RANGE */
+@@ -1624,8 +1624,8 @@ safe_closefrom (int lowfd)
+    * situations: https://bugs.python.org/issue38061
+    *
+    * Handle ENOSYS in case it’s supported in libc but not the kernel; if so,
+-   * fall back to safe_fdwalk(). */
++   * fall back to safe_fdwalk(). Also handle EPERM if a sandbox blocks it. */
+   ret = close_range (lowfd, G_MAXUINT, 0);
+-  if (ret == 0 || errno != ENOSYS)
++  if (ret == 0 || !(errno == ENOSYS || errno == EPERM))
+     return ret;
+ #endif  /* HAVE_CLOSE_RANGE */
+
+
