@@ -5,10 +5,13 @@
 if [ "${1}" = start ]
 then
 	# use all sdcard free space for data
-	parted -s /dev/mmcblk0 "resizepart 2 -0"
-	echo "yes
-	100%
-	" | parted ---pretend-input-tty /dev/mmcblk0 "resizepart 2 100%"
+	if ! parted -s /dev/mmcblk0 "resizepart 2 100%"
+	then
+		echo "Rootfs partition resize failed; skipping filesystem resize" >&2
+		exit 1
+	fi
+	sync
 	# resize data filesystem
-	(resize2fs /dev/mmcblk0p2) &
+	resize2fs /dev/mmcblk0p2 || exit 1
+	sync
 fi
