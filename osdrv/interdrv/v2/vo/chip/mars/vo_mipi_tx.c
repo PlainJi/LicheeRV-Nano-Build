@@ -73,6 +73,42 @@ static int smooth;
 
 static int debug = 1;
 
+static ssize_t backlight_gpio_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct cvi_vip_mipi_tx_dev *tdev = dev_get_drvdata(dev);
+
+	if (smooth || !gpio_is_valid(tdev->pwm_pin))
+		return -ENODEV;
+	return scnprintf(buf, PAGE_SIZE, "%d\n", gpio_get_value_cansleep(tdev->pwm_pin));
+}
+
+static ssize_t backlight_gpio_store(struct device *dev, struct device_attribute *attr,
+				 const char *buf, size_t count)
+{
+	struct cvi_vip_mipi_tx_dev *tdev = dev_get_drvdata(dev);
+	bool level;
+	int ret;
+
+	if (smooth || !gpio_is_valid(tdev->pwm_pin))
+		return -ENODEV;
+	ret = kstrtobool(buf, &level);
+	if (ret)
+		return ret;
+	gpio_set_value_cansleep(tdev->pwm_pin, level);
+	return count;
+}
+
+static DEVICE_ATTR_RW(backlight_gpio);
+
+static struct attribute *mipi_tx_attributes[] = {
+	&dev_attr_backlight_gpio.attr,
+	NULL,
+};
+
+static const struct attribute_group mipi_tx_attribute_group = {
+	.attrs = mipi_tx_attributes,
+};
+
 /* debug: debug
  * bit[0]: dcs cmd mode. 0(hw)/1(sw)
  */
@@ -550,6 +586,7 @@ static int _device_register(struct cvi_vip_mipi_tx_dev *tdev)
 	tdev->miscdev.minor = MISC_DYNAMIC_MINOR;
 	tdev->miscdev.name = MIPI_TX_DEV_NAME;
 	tdev->miscdev.fops = &mipi_tx_fops;
+	tdev->miscdev.parent = tdev->dev;
 
 	rc = misc_register(&tdev->miscdev);
 	if (rc) {
@@ -731,6 +768,9 @@ static int cvi_mipi_tx_probe(struct platform_device *pdev)
 	tdev->dev = &pdev->dev;
 
 	_init_resources(pdev);
+	rc = devm_device_add_group(tdev->dev, &mipi_tx_attribute_group);
+	if (rc)
+		return rc;
 
 	if (tdev->irq_vbat > 0) {
 		tdev->vbat_addr[0] = ioremap(0x03000220, 0x4);

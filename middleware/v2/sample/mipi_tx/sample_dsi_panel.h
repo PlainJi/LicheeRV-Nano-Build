@@ -15,6 +15,9 @@ extern "C" {
 #endif /* End of #ifdef __cplusplus */
 
 #include "dsi_hx8394_evb.h"
+#ifdef ARCH_SG200X
+#include "dsi_hx8394f_auo620.h"
+#endif
 #include "dsi_ili9881c.h"
 #include "dsi_ili9881d.h"
 #include "dsi_jd9366ab.h"

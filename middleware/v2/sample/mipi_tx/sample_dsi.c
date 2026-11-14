@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <inttypes.h>
+#include <signal.h>
 
 #include "sample_comm.h"
 #include "mipi_tx.h"
@@ -17,6 +18,11 @@
 
 #define PANLE_ADAPTIVITY 0
 static int fd;
+#ifdef ARCH_SG200X
+static const char *auo620_test_mode;
+static unsigned int auo620_test_seconds = 30;
+static volatile sig_atomic_t auo620_stop;
+#endif
 
 #define MAX_DSI_OPTIONS	128
 #define LANE_MAX_NUM   5
@@ -63,6 +69,7 @@ typedef enum
 	DSI_PANEL_ST7789V,
 	DSI_PANEL_ST7785M,
 	DSI_PANEL_D240SI31,
+	DSI_PANEL_AUO620_2LANE,
 	DSI_PANEL_MAX
 } DSI_PANEL_MODEL;
 
@@ -97,6 +104,12 @@ static optionExt long_option_ext[] = {
 		"pnswap sequence by order"},
 	{{"panel",  optional_argument, NULL, 'm'},   ARG_STRING,   0,   0,
 		"choose diaply panel model"},
+#ifdef ARCH_SG200X
+	{{"auo620-test", required_argument, NULL, 't'}, ARG_STRING, 0, 0,
+		"experimental AUO620 test: probe, bars, red, green, blue, black, off"},
+	{{"seconds", required_argument, NULL, 's'}, ARG_UINT, 1, 600,
+		"AUO620 pattern duration (1..600, default 30 seconds)"},
+#endif
 	{{"dsi-control",     no_argument, NULL, 'd'}, ARG_STRING, 0,   0,
 		"set/get dsi status or settings." },
 	{{"help",      no_argument, NULL, 'h'},       ARG_STRING, 0,   0,
@@ -131,6 +144,7 @@ static const char* s_panel_model_type_arr[] = {
 	"ST7789V",
 	"ST7785M",
 	"D240SI31",
+	"AUO620_2LANE",
 };
 
 int dsi_init(int devno, const struct dsc_instr *cmds, int size)
@@ -508,6 +522,15 @@ void SAMPLE_MIPI_SET_PANEL_DESC()
 			g_panel_desc.dsi_init_cmds = dsi_init_cmds_d240si31;
 			g_panel_desc.dsi_init_cmds_size = ARRAY_SIZE(dsi_init_cmds_d240si31);
 			break;
+#ifdef ARCH_SG200X
+		case DSI_PANEL_AUO620_2LANE:
+			g_panel_desc.panel_name = "AUO620-HX8394F-720x1280-2lane-experimental";
+			g_panel_desc.dev_cfg = &dev_cfg_auo620_2lane;
+			g_panel_desc.hs_timing_cfg = &hs_timing_cfg_auo620;
+			g_panel_desc.dsi_init_cmds = dsi_init_cmds_auo620;
+			g_panel_desc.dsi_init_cmds_size = ARRAY_SIZE(dsi_init_cmds_auo620);
+			break;
+#endif
 		case DSI_PANEL_HX8394_EVB:
 		default:
 			printf("default\n");
@@ -577,6 +600,173 @@ CVI_S32 SAMPLE_MIPI_TX_ENABLE()
 
 	return CVI_SUCCESS;
 }
+
+#ifdef ARCH_SG200X
+static void auo620_signal_handler(int signal_number)
+{
+	(void)signal_number;
+	auo620_stop = 1;
+}
+
+static int auo620_backlight(int level)
+{
+	const char *path = "/sys/class/misc/mipi-tx/device/backlight_gpio";
+	FILE *control = fopen(path, "w");
+	int result;
+
+	if (!control) {
+		perror(path);
+		return -1;
+	}
+	result = fprintf(control, "%d\n", level) < 0 ? -1 : 0;
+	if (fclose(control) != 0)
+		result = -1;
+	if (result)
+		fprintf(stderr, "Cannot control backlight; use the matching test driver and disable boot splash.\n");
+	return result;
+}
+
+static int auo620_shutdown(void)
+{
+	CVI_U8 display_off = 0x28;
+	CVI_U8 sleep_in = 0x10;
+	struct cmd_info_s command = {
+		.devno = 0, .data_type = 0x05, .cmd_size = 1, .cmd = &display_off
+	};
+	int result = auo620_backlight(0);
+
+	if (mipi_tx_send_cmd(fd, &command) != 0)
+		result = -1;
+	usleep(20000);
+	command.cmd = &sleep_in;
+	if (mipi_tx_send_cmd(fd, &command) != 0)
+		result = -1;
+	usleep(50000);
+	if (mipi_tx_disable(fd) != 0)
+		result = -1;
+	return result;
+}
+
+static int auo620_probe(void)
+{
+	CVI_U8 return_size[] = {3, 0};
+	CVI_U8 identifier[3] = {0};
+	struct cmd_info_s command = {
+		.devno = 0, .data_type = 0x37, .cmd_size = 2, .cmd = return_size
+	};
+	struct get_cmd_info_s read_command = {
+		.devno = 0, .data_type = 0x06, .data_param = 0x04,
+		.get_data_size = sizeof(identifier), .get_data = identifier
+	};
+
+	if (mipi_tx_send_cmd(fd, &command) != 0 || mipi_tx_recv_cmd(fd, &read_command) != 0) {
+		fprintf(stderr, "Panel ID read failed; check power, reset, D0 mapping and BTA support.\n");
+		return -1;
+	}
+	printf("DCS 0x04 response: %02x %02x %02x\n", identifier[0], identifier[1], identifier[2]);
+	if ((identifier[0] == 0 && identifier[1] == 0 && identifier[2] == 0) ||
+		(identifier[0] == 0xff && identifier[1] == 0xff && identifier[2] == 0xff)) {
+		fprintf(stderr, "Empty/all-ones ID is inconclusive, not a successful panel detection.\n");
+		return -1;
+	}
+	printf("Response received; this does not verify two-lane video or the exact module model.\n");
+	return 0;
+}
+
+static int auo620_test(void)
+{
+	enum VO_PATTERN_MODE pattern;
+	unsigned int data_lanes = 0, clock_lanes = 0;
+	int result = -1;
+
+	if (strcmp(auo620_test_mode, "bars") == 0)
+		pattern = VO_PAT_COLORBAR;
+	else if (strcmp(auo620_test_mode, "red") == 0)
+		pattern = VO_PAT_RED;
+	else if (strcmp(auo620_test_mode, "green") == 0)
+		pattern = VO_PAT_GREEN;
+	else if (strcmp(auo620_test_mode, "blue") == 0)
+		pattern = VO_PAT_BLUE;
+	else if (strcmp(auo620_test_mode, "black") == 0)
+		pattern = VO_PAT_BLACK;
+	else if (strcmp(auo620_test_mode, "probe") == 0 || strcmp(auo620_test_mode, "off") == 0)
+		pattern = VO_PAT_OFF;
+	else {
+		fprintf(stderr, "Unknown AUO620 test mode: %s\n", auo620_test_mode);
+		return EXIT_FAILURE;
+	}
+	for (unsigned int lane = 0; lane < LANE_MAX_NUM; lane++) {
+		int lane_id = (int)g_panel_desc.dev_cfg->lane_id[lane];
+		if (lane_id == MIPI_TX_LANE_CLK)
+			clock_lanes++;
+		else if (lane_id == MIPI_TX_LANE_0 || lane_id == MIPI_TX_LANE_1)
+			data_lanes++;
+		else if (lane_id != -1) {
+			fprintf(stderr, "AUO620 test requires only D0, D1 and CLK.\n");
+			return EXIT_FAILURE;
+		}
+	}
+	if (data_lanes != 2 || clock_lanes != 1) {
+		fprintf(stderr, "AUO620 test requires two data lanes and one clock lane.\n");
+		return EXIT_FAILURE;
+	}
+	fd = open(MIPI_TX_NAME, O_RDWR | O_NONBLOCK);
+	if (fd < 0) {
+		perror(MIPI_TX_NAME);
+		return EXIT_FAILURE;
+	}
+	if (strcmp(auo620_test_mode, "off") == 0) {
+		result = auo620_shutdown();
+		goto close_device;
+	}
+	if (auo620_backlight(0) != 0)
+		goto close_device;
+	printf("EXPERIMENTAL AUO620: BA=0x71, RGB888, two lanes, pixel clock=%u kHz\n",
+		g_panel_desc.dev_cfg->pixel_clk);
+	for (unsigned int lane = 0; lane < LANE_MAX_NUM; lane++)
+		printf("PHY%u: lane=%d pn_swap=%d\n", lane,
+			(int)g_panel_desc.dev_cfg->lane_id[lane], g_panel_desc.dev_cfg->lane_pn_swap[lane]);
+	if (mipi_tx_disable(fd) != 0 ||
+		mipi_tx_cfg(fd, g_panel_desc.dev_cfg) != 0 ||
+		mipi_tx_set_hs_settle(fd, g_panel_desc.hs_timing_cfg) != 0)
+		goto close_device;
+	if (strcmp(auo620_test_mode, "probe") == 0) {
+		result = auo620_probe();
+		mipi_tx_disable(fd);
+		goto close_device;
+	}
+	if (dsi_init(0, g_panel_desc.dsi_init_cmds, g_panel_desc.dsi_init_cmds_size) != 0)
+		goto shutdown_panel;
+	if (CVI_SYS_Init() != CVI_SUCCESS) {
+		fprintf(stderr, "CVI_SYS_Init failed; check matching SDK modules and /dev devices.\n");
+		goto shutdown_panel;
+	}
+	signal(SIGINT, auo620_signal_handler);
+	signal(SIGTERM, auo620_signal_handler);
+	if (CVI_VO_ShowPattern(0, pattern) != CVI_SUCCESS || mipi_tx_enable(fd) != 0 ||
+		auo620_backlight(1) != 0) {
+		fprintf(stderr, "Cannot enable VO test pattern.\n");
+	} else {
+		printf("Pattern %s enabled for %u seconds; verify the screen visually.\n",
+			auo620_test_mode, auo620_test_seconds);
+		fflush(stdout);
+		for (unsigned int elapsed = 0; elapsed < auo620_test_seconds && !auo620_stop; elapsed++)
+			sleep(1);
+		result = 0;
+	}
+	CVI_VO_ShowPattern(0, VO_PAT_BLACK);
+	if (auo620_shutdown() != 0)
+		result = -1;
+	CVI_SYS_Exit();
+	goto close_device;
+shutdown_panel:
+	if (auo620_shutdown() != 0)
+		result = -1;
+close_device:
+	close(fd);
+	return result == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+#endif
 
 void SAMPLE_DSI_CONTROLE()
 {
@@ -707,6 +897,23 @@ int main(int argc, char *argv[])
 				return ret;
 			}
 			break;
+#ifdef ARCH_SG200X
+		case 't':
+			auo620_test_mode = optarg;
+			break;
+		case 's': {
+			char *end;
+			unsigned long seconds;
+			errno = 0;
+			seconds = strtoul(optarg, &end, 10);
+			if (errno || *end || !*optarg || seconds < 1 || seconds > 600) {
+				fprintf(stderr, "--seconds must be between 1 and 600.\n");
+				return EXIT_FAILURE;
+			}
+			auo620_test_seconds = seconds;
+			break;
+		}
+#endif
 		case 'd':
 			if(argc > 2) {
 				CVI_TRACE_LOG(CVI_DBG_ERR, "usage:%s -d. -d can't use in the same time with other command\n", argv[0]);
@@ -720,15 +927,24 @@ int main(int argc, char *argv[])
 		default:
 			SAMPLE_PRT("ch = %c\n", ch);
 			printDsiHelp(argv);
-			break;
+			return EXIT_FAILURE;
 		}
 	}
 
 	if(optind < argc){
 		printDsiHelp(argv);
+		return EXIT_FAILURE;
 	}
 
+#ifdef ARCH_SG200X
+	if (auo620_test_mode)
+		g_input_para.panel_model = DSI_PANEL_AUO620_2LANE;
+#endif
 	SAMPLE_MIPI_SET_PANEL_DESC();
+#ifdef ARCH_SG200X
+	if (auo620_test_mode)
+		return auo620_test();
+#endif
 	SAMPLE_MIPI_TX_ENABLE();
 	return CVI_SUCCESS;
 }
