@@ -9,7 +9,11 @@ then
 	insmod soph_base.ko
 	insmod soph_rtos_cmdqu.ko # optional for RTOS core
 	insmod soph_fast_image.ko # optional for RTOS core
-	insmod soph_mipi_rx.ko
+	if [ -r /etc/gc2093-photo.ini ]; then
+		insmod soph_mipi_rx.ko external_sensor_clock=1 skip_sensor_reset=1
+	else
+		insmod soph_mipi_rx.ko
+	fi
 	insmod soph_snsr_i2c.ko
 	insmod soph_vi.ko
 	insmod soph_vpss.ko

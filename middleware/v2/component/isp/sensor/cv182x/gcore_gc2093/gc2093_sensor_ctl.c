@@ -273,6 +273,9 @@ void gc2093_exit(VI_PIPE ViPipe)
 
 static void gc2093_linear_1080p30_init(VI_PIPE ViPipe)
 {
+#ifdef GC2093_EXTERNAL_24M
+	printf("GC2093 external 24MHz candidate: PLL=0x30, HTS=2628, VTS=1218\n");
+#endif
 	delay_ms(10);
 	/****system****/
 	gc2093_write_register(ViPipe, 0x03fe, 0xf0);
@@ -285,7 +288,11 @@ static void gc2093_linear_1080p30_init(VI_PIPE ViPipe)
 	gc2093_write_register(ViPipe, 0x03f5, 0xc0);
 	gc2093_write_register(ViPipe, 0x03f6, 0x0B);
 	gc2093_write_register(ViPipe, 0x03f7, 0x11);
+#ifdef GC2093_EXTERNAL_24M
+	gc2093_write_register(ViPipe, 0x03f8, 0x30);
+#else
 	gc2093_write_register(ViPipe, 0x03f8, 0x2A);
+#endif
 	gc2093_write_register(ViPipe, 0x03f9, 0x42);
 	gc2093_write_register(ViPipe, 0x03fc, 0x8e);
 	/****CISCTL & ANALOG*/
@@ -300,9 +307,17 @@ static void gc2093_linear_1080p30_init(VI_PIPE ViPipe)
 	gc2093_write_register(ViPipe, 0x0003, 0x04);
 	gc2093_write_register(ViPipe, 0x0004, 0x65);
 	gc2093_write_register(ViPipe, 0x0005, 0x05);
+#ifdef GC2093_EXTERNAL_24M
+	gc2093_write_register(ViPipe, 0x0006, 0x22);
+#else
 	gc2093_write_register(ViPipe, 0x0006, 0x78);
+#endif
 	gc2093_write_register(ViPipe, 0x0007, 0x00);
+#ifdef GC2093_EXTERNAL_24M
+	gc2093_write_register(ViPipe, 0x0008, 0x6e);
+#else
 	gc2093_write_register(ViPipe, 0x0008, 0x11);
+#endif
 	gc2093_write_register(ViPipe, 0x0009, 0x00);
 	gc2093_write_register(ViPipe, 0x000a, 0x02);
 	gc2093_write_register(ViPipe, 0x000b, 0x00);
@@ -314,7 +329,11 @@ static void gc2093_linear_1080p30_init(VI_PIPE ViPipe)
 	gc2093_write_register(ViPipe, 0x0013, 0x15);
 	gc2093_write_register(ViPipe, 0x0019, 0x0c);
 	gc2093_write_register(ViPipe, 0x0041, 0x04);
+#ifdef GC2093_EXTERNAL_24M
+	gc2093_write_register(ViPipe, 0x0042, 0xc2);
+#else
 	gc2093_write_register(ViPipe, 0x0042, 0x65);
+#endif
 	gc2093_write_register(ViPipe, 0x0053, 0x60);
 	gc2093_write_register(ViPipe, 0x008d, 0x92);
 	gc2093_write_register(ViPipe, 0x0090, 0x00);

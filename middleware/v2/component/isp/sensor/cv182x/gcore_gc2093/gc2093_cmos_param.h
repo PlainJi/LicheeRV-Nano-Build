@@ -39,9 +39,15 @@ static const GC2093_MODE_S g_astGc2093_mode[GC2093_MODE_NUM] = {
 			},
 		},
 		.f32MaxFps = 30,
+#ifdef GC2093_EXTERNAL_24M
+		.f32MinFps = 2.23,
+		.u32HtsDef = 2628,
+		.u32VtsDef = 1218,
+#else
 		.f32MinFps = 2.07, /* 1125 * 30 / 0x3FFF */
 		.u32HtsDef = 2200,
 		.u32VtsDef = 1125,
+#endif
 		.stExp[0] = {
 			.u16Min = 1,
 			.u16Max = 0x3fff,
@@ -312,7 +318,11 @@ struct combo_dev_attr_s gc2093_rx_attr = {
 	},
 	.mclk = {
 		.cam = 0,
+#ifdef GC2093_EXTERNAL_24M
+		.freq = CAMPLL_FREQ_NONE,
+#else
 		.freq = CAMPLL_FREQ_27M,
+#endif
 	},
 	.devno = 0,
 };

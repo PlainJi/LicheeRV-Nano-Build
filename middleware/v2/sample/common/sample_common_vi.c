@@ -659,6 +659,13 @@ CVI_S32 SAMPLE_COMM_VI_StartViChn(SAMPLE_VI_CONFIG_S *pstViConfig)
 			stChnAttr.enVideoFormat  = pstViConfig->astViInfo[i].stChnInfo.enVideoFormat;
 			stChnAttr.enCompressMode = pstViConfig->astViInfo[i].stChnInfo.enCompressMode;
 			stChnAttr.enPixelFormat = pstViConfig->astViInfo[i].stChnInfo.enPixFormat;
+	#ifdef GC2093_PHOTO
+			if (pstViConfig->astViInfo[i].stSnsInfo.enSnsType == GCORE_GC2093_MIPI_2M_30FPS_10BIT) {
+				stChnAttr.enPixelFormat = PIXEL_FORMAT_NV21;
+				stChnAttr.enCompressMode = COMPRESS_MODE_NONE;
+				stChnAttr.u32Depth = 2;
+			}
+	#endif
 			/* fill the sensor orientation */
 			if (pstViConfig->astViInfo[i].stSnsInfo.u8Orien <= 3) {
 				stChnAttr.bMirror = pstViConfig->astViInfo[i].stSnsInfo.u8Orien & 0x1;

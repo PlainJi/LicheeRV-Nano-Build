@@ -13,6 +13,9 @@ TARGET_A = $(MW_LIB)/libsns_gc2093.a
 TARGET_SO = $(MW_LIB)/libsns_gc2093.so
 
 EXTRA_CFLAGS = $(INCS)
+ifeq ($(GC2093_EXTERNAL_24M), 1)
+EXTRA_CFLAGS += -DGC2093_EXTERNAL_24M
+endif
 EXTRA_LDFLAGS =
 
 .PHONY : clean all

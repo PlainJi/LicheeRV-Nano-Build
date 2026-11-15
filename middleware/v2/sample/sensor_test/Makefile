@@ -9,6 +9,11 @@ SDIR = $(PWD)
 SRCS = $(wildcard $(SDIR)/*.c) $(wildcard $(SDIR)/src/*.c)
 INCS = -I$(MW_INC) -I$(ISP_INC) -I../common/ -I$(KERNEL_INC) -I./inc
 OBJS = $(SRCS:.c=.o)
+ifeq ($(GC2093_PHOTO), 1)
+OBJS += $(SDIR)/gc2093_sensor_dispatch.o
+OBJS += $(SDIR)/gc2093_vi_setup.o
+OBJS += $(SDIR)/gc2093_platform.o
+endif
 DEPS = $(SRCS:.c=.d)
 
 TARGET = sensor_test
@@ -30,6 +35,11 @@ endif
 
 EXTRA_CFLAGS = $(INCS) $(DEFS)
 EXTRA_LDFLAGS = $(LIBS) -lpthread -lm -lini
+ifeq ($(GC2093_PHOTO), 1)
+EXTRA_CFLAGS += -DSENSOR_GCORE_GC2093
+EXTRA_CFLAGS += -DGC2093_PHOTO
+EXTRA_LDFLAGS += -lsns_gc2093
+endif
 
 # IVE_SUPPORT = 1
 ifeq ($(IVE_SUPPORT), 1)
@@ -46,6 +56,19 @@ endif
 
 .PHONY : clean all
 all: $(TARGET)
+
+ifeq ($(GC2093_PHOTO), 1)
+$(SDIR)/gc2093_sensor_dispatch.o: $(SDIR)/../common/sample_common_sensor.c
+	@$(CC) $(DEPFLAGS) $(CFLAGS) $(EXTRA_CFLAGS) -o $@ -c $<
+
+$(SDIR)/gc2093_vi_setup.o: $(SDIR)/../common/sample_common_vi.c
+	@$(CC) $(DEPFLAGS) $(CFLAGS) $(EXTRA_CFLAGS) -o $@ -c $<
+
+$(SDIR)/gc2093_platform.o: $(SDIR)/../common/sample_common_platform.c
+	@$(CC) $(DEPFLAGS) $(CFLAGS) $(EXTRA_CFLAGS) -o $@ -c $<
+
+$(TARGET): $(MW_LIB)/libsns_gc2093.a
+endif
 
 $(COMMON_DIR)/%.o: $(COMMON_DIR)/%.c
 	@$(CC) $(DEPFLAGS) $(CFLAGS) $(EXTRA_CFLAGS) -o $@ -c $<

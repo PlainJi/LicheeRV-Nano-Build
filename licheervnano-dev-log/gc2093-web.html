@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GC2093 相机</title>
+<style>
+:root{color-scheme:dark;font:15px system-ui,sans-serif;background:#10151d;color:#e5eaf2}
+body{max-width:1440px;margin:auto;padding:20px}h1{font-size:24px;margin:0}h2{font-size:17px;margin:0 0 16px}
+header,.actions,.file-heading,.file-tools,.image-tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header{justify-content:space-between;align-items:baseline;margin-bottom:18px}
+.summary{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;font-size:11px;color:#a6c8ff}
+.summary>span{white-space:nowrap}
+.number{display:inline-block;text-align:right;font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+#fps{width:5ch}#latency{width:4ch}#exposureMode{display:inline-block;width:4em}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px}
+.panel{background:#192230;border:1px solid #2e3b50;border-radius:12px;padding:16px;margin-bottom:16px}
+#previewStage{position:relative;background:#000;border-radius:8px;overflow:hidden}
+video{width:100%;aspect-ratio:16/9;background:#000;border-radius:8px;display:block}
+#fullscreen{position:absolute;right:10px;bottom:10px;background:#192230b3;font-size:12px}
+#previewStage:fullscreen{width:100vw;height:100vh;border-radius:0}
+#previewStage:fullscreen video{width:100%;height:100%;object-fit:contain;border-radius:0}
+.actions{margin-top:16px;margin-bottom:12px}
+#ispPanel .actions{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));margin:0 -16px;gap:0;flex-shrink:0}
+#ispPanel .actions button{font-size:13px;padding:6px;justify-self:center}
+#record{grid-column:2/4}#photo{grid-column:4/6}
+button,input{font:inherit;border:1px solid #43536c;border-radius:6px;padding:8px;background:#243248;color:inherit}
+button{cursor:pointer}button:hover{background:#344a68}button:disabled{opacity:.45;cursor:default}
+.primary{background:#235bb6}.danger{background:#853b43}
+#ispPanel{box-sizing:border-box;height:var(--controls-height,auto);margin-top:0;display:flex;flex-direction:column;gap:8px}
+.auto-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.auto-control{display:flex;align-items:center;gap:6px;color:#b9c9de;font-size:13px;line-height:18px;white-space:nowrap}
+.auto-control input{margin:0}
+#ispSliders{display:grid;grid-template-rows:repeat(7,minmax(0,1fr));flex:1;min-height:0}
+.slider-control{display:flex;flex-direction:column;justify-content:center;min-height:0}
+input[type=checkbox]{accent-color:#6aa8ff;width:18px;height:18px;padding:0;cursor:pointer}
+.slider-heading{display:flex;justify-content:space-between;gap:8px;align-items:baseline;color:#b9c9de;font-size:12px;line-height:16px}
+input[type=range]{box-sizing:border-box;width:100%;height:14px;padding:0;margin:2px 0 0;accent-color:#6aa8ff}
+output{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:12px;color:#e5eaf2}
+#notice{flex-shrink:0;min-width:0;max-height:2.7em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;line-height:1.35;color:#a8d7af}
+#notice:empty{display:none}
+#notice.error{color:#ffb5ab}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.7}
+a{color:#93bfff}.file-heading{justify-content:space-between;margin-bottom:12px}.file-heading h2{margin:0}
+#storage{font-size:11px;color:#9eafc6;overflow-wrap:anywhere}
+.file-tools{font-size:12px;margin-bottom:12px}.select-all{display:flex;align-items:center;gap:6px}
+#files{list-style:none;padding:0;margin:0}
+.file-row{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid #2e3b50}
+.file-name{min-width:0;display:flex;gap:12px;align-items:baseline;font-size:13px}
+.file-name a{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-size{flex-shrink:0;white-space:nowrap;color:#9eafc6;font-size:11px}
+.file-row button{font-size:12px;padding:5px 8px}
+#reset{font-size:11px;padding:6px;white-space:nowrap}#status{font-size:11px;color:#9eafc6;margin:0;line-height:1.5}
+dialog{box-sizing:border-box;width:94vw;max-width:1600px;height:92vh;max-height:92vh;padding:16px;background:#192230;color:#e5eaf2;border:1px solid #43536c;border-radius:12px}
+dialog::backdrop{background:#000a}.image-tools{margin-bottom:12px;font-size:12px}
+#imageTitle{margin-right:auto;overflow-wrap:anywhere}#imageViewport{height:calc(100% - 70px);overflow:auto;background:#000}
+#imagePreview{display:block;width:auto;height:auto;max-width:none;max-height:none}
+#imageViewport.fit{display:flex;align-items:center;justify-content:center}
+#imageViewport.fit #imagePreview{max-width:100%;max-height:100%;object-fit:contain}
+@media(max-width:1000px){.layout{grid-template-columns:1fr}#ispPanel{height:auto;margin-top:0}#ispSliders{flex:none;gap:8px}}
+@media(min-width:1001px) and (max-width:1120px){#ispPanel{gap:2px;padding-bottom:8px}#reset{padding:3px}#ispPanel .actions button{font-size:12px;padding:4px}.slider-heading{font-size:11px;line-height:12px}input[type=range]{height:10px;margin-top:1px}output{font-size:11px}}
+@media(max-width:760px){body{padding:12px}#ispPanel .actions button{font-size:12px}.file-heading{align-items:flex-start}dialog{padding:10px}.image-tools{gap:6px}}
+</style>
+<header><h1>GC2093 相机控制台</h1></header>
+<div class="layout">
+<main>
+<section class="panel" id="previewPanel">
+<div id="previewStage"><video id="preview" autoplay muted playsinline></video><button id="fullscreen">全屏预览</button></div>
+</section>
+<section class="panel"><div class="file-heading"><h2>文件列表</h2><span id="storage">读取容量…</span></div>
+<div class="file-tools"><label class="select-all"><input id="selectAll" type="checkbox">全选</label>
+<button id="deleteFiles" class="danger" disabled>删除已选</button><button id="refreshFiles">刷新</button></div>
+<ul id="files"></ul></section>
+</main>
+<aside>
+<section class="panel" id="ispPanel">
+<div class="auto-row"><label class="auto-control" for="auto"><input id="auto" type="checkbox" role="switch" checked>自动曝光</label>
+<button id="reset">恢复本次初始设置</button></div>
+<div id="ispSliders">
+<div class="slider-control">
+<div class="slider-heading"><label for="exposure">曝光时间</label><output for="exposure">10000 μs</output></div>
+<input id="exposure" type="range" min="10" max="33000" step="1" value="10000">
+</div><div class="slider-control">
+<div class="slider-heading"><label for="again">传感器增益</label><output for="again">4×</output></div>
+<input id="again" type="range" min="1024" max="74976" step="1" value="4096">
+</div><div class="slider-control">
+<div class="slider-heading"><label for="dgain">数字增益</label><output for="dgain">1×</output></div>
+<input id="dgain" type="range" min="1024" max="10240" step="1" value="1024">
+</div><div class="slider-control">
+<div class="slider-heading"><label for="ispGain">ISP 数字增益</label><output for="ispGain">1×</output></div>
+<input id="ispGain" type="range" min="1024" max="32767" step="1" value="1024">
+</div><div class="slider-control">
+<div class="slider-heading"><label for="sharpen">后锐化</label><output for="sharpen">32</output></div>
+<input id="sharpen" type="range" min="0" max="255" step="1" value="32">
+</div><div class="slider-control">
+<div class="slider-heading"><label for="presharpen">前锐化</label><output for="presharpen">32</output></div>
+<input id="presharpen" type="range" min="0" max="255" step="1" value="32">
+</div><div class="slider-control">
+<div class="slider-heading"><label for="ynr">亮度降噪</label><output for="ynr">0</output></div>
+<input id="ynr" type="range" min="0" max="255" step="1" value="0">
+</div></div>
+<div class="summary"><span>1080P · <span id="fps" class="number">--.--</span> fps</span>
+<span id="exposureMode">自动曝光</span><span>静音</span>
+<span title="SDK 帧时间戳到浏览器预计显示时间的软件估算，非光学实测">显示延迟 <span id="latency" class="number">---</span> ms</span></div>
+<pre id="status">读取中…</pre>
+<div id="notice" role="status" aria-live="polite"></div>
+<div class="actions">
+<button id="record" class="primary" disabled>开始录像</button>
+<button id="photo">抓拍照片</button>
+</div>
+</section>
+</aside>
+</div>
+<dialog id="imageDialog" aria-label="照片预览">
+<div class="image-tools"><span id="imageTitle"></span><button id="imageOriginal">原尺寸 1:1</button><button id="imageFit">适应窗口</button><button id="imageClose">关闭</button></div>
+<div id="imageViewport"><img id="imagePreview" alt="照片原图"></div>
+</dialog>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let latest = null, previewController = null, objectURL = null, generation = 0;
+let previewClock = null, clockSamples = [];
+const manualSliders = ["exposure", "again", "dgain", "ispGain"];
+const sliders = [...manualSliders, "sharpen", "presharpen", "ynr"];
+const editing = new Set(), selectedFiles = new Set();
+let ispQueue = Promise.resolve(), ispPending = 0, refreshSequence = 0, storage = null;
+let noticeKind = "operation", observedSavedName, observedWarning, recordPending = false;
+function notice(text, error = false, kind = "operation") {
+  $("notice").textContent = text; $("notice").className = error ? "error" : ""; noticeKind = kind;
+}
+function savedText(saved) { return `已保存 ${saved.name} · ${saved.frames} 帧 · ${saved.fps.toFixed(2)} fps`; }
+function updateRecordButton() {
+  const recording = latest && latest.recording, saving = recording && recording.state === "saving";
+  $("record").disabled = !latest || recordPending || !!saving;
+  $("record").className = recording ? "danger" : "primary";
+  $("record").textContent = recordPending ? (recording ? "正在停止…" : "正在开始…") :
+    saving ? "保存中…" : recording ? "停止录像" : "开始录像";
+}
+function syncControlHeight() {
+  if (!document.fullscreenElement) {
+    const preview = $("previewPanel").getBoundingClientRect(), panel = $("ispPanel").getBoundingClientRect();
+    $("ispPanel").style.setProperty("--controls-height", `${preview.bottom - panel.top}px`);
+  }
+}
+new ResizeObserver(syncControlHeight).observe($("previewPanel"));
+document.addEventListener("fullscreenchange", syncControlHeight);
+async function api(path, body) {
+  const options = body === undefined ? {} : {
+    method: "POST", headers: {"Content-Type": "application/json", "X-Camera-Control": "1"}, body: JSON.stringify(body)
+  };
+  const response = await fetch(path, options);
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+  return result;
+}
+async function action(work) {
+  try { await work(); await refresh(); } catch (error) { notice(error.message, true); }
+}
+function gainText(value) { return String(Number(value) / 1024) + "×"; }
+function sliderLabel(name) {
+  const value = $(name).value;
+  document.querySelector(`output[for="${name}"]`).textContent =
+    name === "exposure" ? value + " μs" : manualSliders.includes(name) ? gainText(value) : value;
+}
+function setSlider(name, value) {
+  $(name).value = value;
+  sliderLabel(name);
+}
+function manualValues() { return manualSliders.map(name => Number($(name).value)); }
+function changeISP(command, values = []) {
+  ispPending++;
+  $("auto").disabled = true;
+  if (command === "manual") $("auto").checked = false;
+  ispQueue = ispQueue.then(async () => {
+    try {
+      await api("/api/isp", {command, values});
+      notice("ISP 参数已更新");
+    } catch (error) {
+      notice(error.message, true);
+    } finally {
+      ispPending--;
+      $("auto").disabled = ispPending > 0;
+      try { await refresh(); } catch (error) { notice(error.message, true); }
+    }
+  });
+}
+function updateStorage(value) {
+  storage = value;
+  $("storage").textContent = `${value.path} · 剩余 ${(value.free_bytes / 1048576).toFixed(0)} MiB · 保留 ${(value.reserve_bytes / 1048576).toFixed(0)} MiB`;
+}
+async function refresh() {
+  const sequence = ++refreshSequence, result = await api("/api/status");
+  if (sequence !== refreshSequence) return result;
+  latest = result;
+  $("fps").textContent = latest.fps.toFixed(2);
+  $("exposureMode").textContent = latest.isp.mode === "auto" ? "自动曝光" : "手动曝光";
+  const a = latest.isp.actual;
+  $("status").textContent = `亮度 ${a.luma} · ${latest.frames} 帧 · 帧间隔 >50ms ${latest.gaps} 帧`;
+  if (storage) updateStorage({...storage, free_bytes: latest.free_bytes});
+  updateRecordButton();
+  const savedName = latest.last_saved ? latest.last_saved.name : null;
+  if (latest.last_saved && ((observedSavedName === undefined && !$("notice").textContent) ||
+      (observedSavedName !== undefined && savedName !== observedSavedName))) notice(savedText(latest.last_saved));
+  if (latest.recording && (noticeKind === "record" || !$("notice").textContent)) {
+    notice(`● ${{"waiting-keyframe": "等待关键帧", recording: "录像中", saving: "正在保存"}[latest.recording.state]} · ${latest.recording.seconds.toFixed(1)} 秒 · ${latest.recording.frames} 帧`, false, "record");
+  }
+  observedSavedName = savedName;
+  if (!ispPending && !editing.size) {
+    $("auto").checked = latest.isp.mode === "auto";
+    const values = $("auto").checked ? a : latest.isp.requested_manual;
+    for (const name of manualSliders) {
+      setSlider(name, values[name === "exposure" ? "exposure_us" : name === "ispGain" ? "isp_gain" : name]);
+    }
+    for (const name of ["sharpen", "presharpen", "ynr"]) {
+      const setting = latest.isp[name];
+      setSlider(name, name !== "ynr" && !setting.enabled ? 0 : setting.auto_low);
+    }
+  }
+  if (latest.warning && latest.warning !== observedWarning) notice(latest.warning, true);
+  observedWarning = latest.warning;
+  return result;
+}
+async function files() {
+  const result = await api("/api/files");
+  updateStorage(result.storage);
+  const names = new Set(result.files.map(file => file.name));
+  for (const name of selectedFiles) if (!names.has(name)) selectedFiles.delete(name);
+  $("files").replaceChildren();
+  for (const file of result.files) {
+    const item = document.createElement("li"), link = document.createElement("a"), check = document.createElement("input");
+    item.className = "file-row";
+    check.type = "checkbox"; check.checked = selectedFiles.has(file.name);
+    check.dataset.name = file.name; check.setAttribute("aria-label", "选择 " + file.name);
+    check.onchange = () => { if (check.checked) selectedFiles.add(file.name); else selectedFiles.delete(file.name); updateSelection(); };
+    link.href = "/media/" + encodeURIComponent(file.name);
+    link.download = file.name;
+    link.textContent = file.name;
+    link.title = file.name;
+    const details = document.createElement("div"), size = document.createElement("span");
+    details.className = "file-name"; size.className = "file-size";
+    size.textContent = `${(file.bytes / 1048576).toFixed(2)} MiB`;
+    details.append(link, size); item.append(check, details);
+    if (file.name.endsWith(".jpg")) {
+      const preview = document.createElement("button");
+      preview.textContent = "预览"; preview.onclick = () => previewImage(file.name); item.append(preview);
+    }
+    $("files").append(item);
+  }
+  if (!result.files.length) $("files").textContent = "暂无文件";
+  updateSelection();
+}
+function updateSelection() {
+  const count = $("files").querySelectorAll("input[type=checkbox]").length;
+  $("selectAll").checked = count > 0 && selectedFiles.size === count;
+  $("selectAll").indeterminate = selectedFiles.size > 0 && selectedFiles.size < count;
+  $("deleteFiles").disabled = !selectedFiles.size;
+  $("deleteFiles").textContent = selectedFiles.size ? `删除已选 (${selectedFiles.size})` : "删除已选";
+}
+$("selectAll").onchange = () => {
+  for (const check of $("files").querySelectorAll("input[type=checkbox]")) {
+    check.checked = $("selectAll").checked;
+    if (check.checked) selectedFiles.add(check.dataset.name); else selectedFiles.delete(check.dataset.name);
+  }
+  updateSelection();
+};
+$("deleteFiles").onclick = () => action(async () => {
+  const names = [...selectedFiles];
+  if (!names.length || !confirm(`永久删除选中的 ${names.length} 个文件？`)) return;
+  $("deleteFiles").disabled = true;
+  let deleted = 0;
+  try {
+    for (let index = 0; index < names.length; index += 100) {
+      const result = await api("/api/files/delete", {names: names.slice(index, index + 100)});
+      for (const name of result.deleted) selectedFiles.delete(name);
+      deleted += result.deleted.length;
+    }
+    notice(`已删除 ${deleted} 个文件`);
+  } catch (error) {
+    throw new Error(`删除中断；此前完整批次已删除 ${deleted} 个文件。${error.message}`);
+  } finally { await files(); }
+});
+for (const name of sliders) {
+  $(name).addEventListener("input", () => { editing.add(name); sliderLabel(name); });
+  $(name).addEventListener("change", () => {
+    editing.delete(name);
+    changeISP(manualSliders.includes(name) ? "manual" : name,
+      manualSliders.includes(name) ? manualValues() : [Number($(name).value)]);
+  });
+  $(name).addEventListener("blur", () => editing.delete(name));
+  $(name).addEventListener("pointercancel", () => { editing.delete(name); action(refresh); });
+}
+$("auto").onchange = () => changeISP($("auto").checked ? "auto" : "manual", $("auto").checked ? [] : manualValues());
+$("reset").onclick = () => changeISP("reset");
+async function toggleRecording() {
+  if (recordPending || !latest || (latest.recording && latest.recording.state === "saving")) return;
+  const stopping = !!latest.recording;
+  recordPending = true;
+  updateRecordButton();
+  try {
+    if (stopping) {
+      const result = await api("/api/record/stop", {});
+      if (result.saved) observedSavedName = result.saved.name;
+      notice(result.warning || (result.saved ? savedText(result.saved) : "已取消尚未产生画面的录像"), !!result.warning);
+      await files();
+    } else {
+      const result = await api("/api/record/start", {});
+      notice(`等待关键帧开始录像：${result.name}`, false, "record");
+    }
+  } catch (error) {
+    notice(error.message, true);
+  } finally {
+    recordPending = false;
+    try { await refresh(); } catch (error) { latest = null; updateRecordButton(); notice(error.message, true); }
+  }
+}
+$("record").onclick = toggleRecording;
+$("photo").onclick = () => action(async () => {
+  $("photo").disabled = true;
+  $("photo").textContent = "拍照处理中…";
+  notice("正在拍照…");
+  try { const result = await api("/api/photo", {}); notice(`照片已保存（${result.seconds.toFixed(2)} 秒）：${result.name}`); await files(); }
+  finally { $("photo").disabled = false; $("photo").textContent = "拍照 JPEG"; }
+});
+$("refreshFiles").onclick = () => action(files);
+function previewImage(name) {
+  $("imageViewport").classList.remove("fit");
+  $("imageTitle").textContent = name + " · 加载中…";
+  const image = $("imagePreview");
+  image.onload = () => {
+    $("imageTitle").textContent = `${name} · ${image.naturalWidth} × ${image.naturalHeight}`;
+    $("imageViewport").scrollTo(0, 0);
+  };
+  image.onerror = () => { $("imageTitle").textContent = name + " · 加载失败"; notice("照片加载失败，请刷新文件列表", true); };
+  image.src = "/media/" + encodeURIComponent(name) + "?view=1";
+  $("imageDialog").showModal();
+}
+$("imageOriginal").onclick = () => $("imageViewport").classList.remove("fit");
+$("imageFit").onclick = () => $("imageViewport").classList.add("fit");
+$("imageClose").onclick = () => $("imageDialog").close();
+$("imageDialog").addEventListener("close", () => $("imagePreview").removeAttribute("src"));
+$("fullscreen").onclick = () => action(async () => {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else if ($("previewStage").requestFullscreen) await $("previewStage").requestFullscreen();
+  else throw new Error("此浏览器不支持全屏预览");
+});
+document.addEventListener("fullscreenchange", () => {
+  $("fullscreen").textContent = document.fullscreenElement ? "退出全屏" : "全屏预览";
+});
+async function startPreview() {
+  if (typeof MediaSource === "undefined") {
+    notice("浏览器不支持 MediaSource 预览，请使用较新的 Chrome / Edge。", true);
+    return;
+  }
+  const current = ++generation;
+  if (previewController) previewController.abort();
+  if (objectURL) URL.revokeObjectURL(objectURL);
+  const controller = new AbortController(); previewController = controller;
+  const video = $("preview"), media = new MediaSource();
+  const opened = new Promise(resolve => media.addEventListener("sourceopen", resolve, {once: true}));
+  objectURL = URL.createObjectURL(media); video.src = objectURL;
+  try {
+    const status = latest || await refresh();
+    const mime = `video/mp4; codecs="${status.codec}"`;
+    if (!MediaSource.isTypeSupported(mime)) throw new Error("浏览器不支持此 H.264 预览，请使用较新的 Chrome / Edge / Firefox");
+    await opened;
+    if (current !== generation) return;
+    const buffer = media.addSourceBuffer(mime);
+    buffer.mode = "segments";
+    const response = await fetch("/preview.mp4", {signal: controller.signal});
+    if (!response.ok) throw new Error(`预览连接失败：HTTP ${response.status}`);
+    const reader = response.body.getReader();
+    const wait = () => new Promise((resolve, reject) => {
+      const cleanup = () => { buffer.removeEventListener("updateend", done); buffer.removeEventListener("error", failed); };
+      const done = () => { cleanup(); resolve(); };
+      const failed = () => { cleanup(); reject(new Error("预览解码失败")); };
+      buffer.addEventListener("updateend", done, {once: true});
+      buffer.addEventListener("error", failed, {once: true});
+    });
+    while (current === generation) {
+      const {value, done} = await reader.read();
+      if (done) throw new Error("预览已断开");
+      const updated = wait(); buffer.appendBuffer(value); await updated;
+      if (video.buffered.length) {
+        const end = video.buffered.end(video.buffered.length - 1);
+        const start = video.buffered.start(0), lag = end - video.currentTime;
+        if (video.currentTime < start || lag > 0.20) video.currentTime = Math.max(start, end - 0.07);
+        video.playbackRate = lag > 0.12 && lag <= 0.20 ? 1.05 : 1;
+        if (video.paused) await video.play();
+        if (video.currentTime > 8 && !buffer.updating) {
+          const removed = wait(); buffer.remove(0, video.currentTime - 5); await removed;
+        }
+      }
+    }
+  } catch (error) {
+    if (current === generation && error.name !== "AbortError") {
+      notice(`预览：${error.message}，2 秒后重连`, true);
+      setTimeout(() => { if (current === generation) startPreview(); }, 2000);
+    }
+  } finally { controller.abort(); }
+}
+async function syncPreviewClock() {
+  const started = performance.now();
+  try {
+    const clock = await api("/api/preview-clock"), ended = performance.now();
+    clockSamples.push({rtt: ended - started, offset: clock.server_ms - (started + ended) / 2});
+    clockSamples = clockSamples.slice(-10);
+    const best = clockSamples.reduce((a, b) => a.rtt < b.rtt ? a : b);
+    previewClock = {frame: clock.frame, offset: best.offset, rtt: best.rtt, received: ended};
+  } catch (error) {
+    previewClock = null;
+    $("latency").textContent = "---";
+    $("latency").title = `延迟测量暂不可用：${error.message}`;
+  }
+  setTimeout(syncPreviewClock, 1000);
+}
+function presented(now, metadata) {
+  if (previewClock && now - previewClock.received < 3000) {
+    const frame = previewClock.frame;
+    const pts = frame.pts_ms + (metadata.mediaTime - frame.media_time) * 1000;
+    const delay = metadata.expectedDisplayTime + previewClock.offset - pts;
+    const video = $("preview");
+    const buffered = video.buffered.length ? video.buffered.end(video.buffered.length - 1) - metadata.mediaTime : 0;
+    if (delay >= 0 && delay < 10000) {
+      window.previewTiming = {
+        ptsToDisplayMs: delay, ptsToFragmentMs: frame.ready_ms - frame.pts_ms,
+        bufferedMs: buffered * 1000, clockRttMs: previewClock.rtt
+      };
+      $("latency").textContent = delay.toFixed(0);
+      $("latency").title = "SDK PTS→预计显示时间的软件估算，非光学实测";
+    } else {
+      window.previewTiming = null;
+      $("latency").textContent = "---";
+      $("latency").title = "帧时间戳与显示时钟暂未对齐";
+    }
+  } else {
+    window.previewTiming = null;
+    $("latency").textContent = "---";
+  }
+  $("preview").requestVideoFrameCallback(presented);
+}
+if ("requestVideoFrameCallback" in $("preview")) $("preview").requestVideoFrameCallback(presented);
+else $("latency").title = "此浏览器不支持显示帧时间测量";
+async function poll() {
+  try { await refresh(); } catch (error) { $("fps").textContent = "--.--"; notice(error.message, true); }
+  setTimeout(poll, 2000);
+}
+poll(); action(files); startPreview(); syncPreviewClock();
+</script>
+</html>

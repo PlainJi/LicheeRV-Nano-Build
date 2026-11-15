@@ -126,7 +126,14 @@ int cvi_board_init(void)
 
         // camera function
         //mmio_write_32(0x0300116C, 0x5); // RX4N CAM_MCLK0 for alpha
+#ifdef GC2093_EXTERNAL_CLOCK
+        val = mmio_read_32(0x03022004);
+        val &= ~(1 << 10);
+        mmio_write_32(0x03022004, val);
+        mmio_write_32(0x0300118C, 0x3);
+#else
         mmio_write_32(0x0300118C, 0x5); // RX0N CAM_MCLK1 for beta
+#endif
 
 	// spi1 on mipi csi 
 	/*

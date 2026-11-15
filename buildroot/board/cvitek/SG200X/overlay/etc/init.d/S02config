@@ -38,7 +38,13 @@ then
 	then
 		cp /boot/console_handler.sh /etc/console_handler.sh
 	fi
-	if [ -e /boot/alpha ]
+	if [ -r /etc/gc2093-photo.ini ]; then
+		cp /etc/gc2093-photo.ini /mnt/data/sensor_cfg.ini
+		direction=$(devmem 0x03022004 32)
+		devmem 0x03022004 32 "$((direction & ~(1 << 10)))"
+		devmem 0x0300118C 32 0x3
+		echo -n " GC2093 external clock, RESET input "
+	elif [ -e /boot/alpha ]
 	then
 		if [ ! -e /mnt/data/sensor_cfg.ini ]
 		then

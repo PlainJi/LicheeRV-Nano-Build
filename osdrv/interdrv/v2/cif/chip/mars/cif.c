@@ -72,6 +72,14 @@ static int mclk1 = CAMPLL_FREQ_NONE;
 module_param(mclk1, int, 0644);
 MODULE_PARM_DESC(mclk1, "cam1 mclk");
 
+static bool external_sensor_clock;
+module_param(external_sensor_clock, bool, 0444);
+MODULE_PARM_DESC(external_sensor_clock, "Use a module oscillator; do not program sensor clocks");
+
+static bool skip_sensor_reset;
+module_param(skip_sensor_reset, bool, 0444);
+MODULE_PARM_DESC(skip_sensor_reset, "Leave sensor reset GPIOs untouched");
+
 static int lane_phase[LANE_SKEW_NUM] = {0x00, 0x03, 0x08, 0x00, 0x03};
 static int count;
 module_param_array(lane_phase, int, &count, 0664);
@@ -2177,7 +2185,11 @@ static int _cif_enable_snsr_clk(struct device *dev,
 {
 #ifndef FPGA_PORTING
 	uint32_t value;
+#endif
+	if (external_sensor_clock)
+		return 0;
 
+#ifndef FPGA_PORTING
 	if (mclk0 > CAMPLL_FREQ_NONE && mclk0 < CAMPLL_FREQ_NUM) {
 		const struct cam_pll_s *clk = &cam_pll_setting[mclk0];
 
@@ -2354,6 +2366,9 @@ static int cif_reset_snsr_gpio(struct cvi_cif_dev *dev,
 
 	if (devno >= MAX_LINK_NUM)
 		return -EINVAL;
+
+	if (skip_sensor_reset)
+		return 0;
 
 	link = &dev->link[devno];
 	reset = (link->snsr_rst_pol == OF_GPIO_ACTIVE_LOW) ? 0 : 1;

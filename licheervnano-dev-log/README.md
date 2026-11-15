@@ -15,10 +15,52 @@
   蓝灯 1 Hz 闪烁、RNDIS SSH 可用，实际扩容结果尚未单独检查。
 - Ubuntu 22.04 Docker 构建环境已可用，支持增量构建、持久化 ccache 和源码来源清单；
   工具链路径及容器内 GLib 子进程兼容问题已修复。
+- DECXIN GC2093 的硬件 ISP → VPSS → H.264 录制已在当前实板验证：
+  1920×1080，60 秒 1801 帧，实测约 29.99fps，整段解码无错误。
+  已修复 VI DMA 启停泄漏，连续 10 次录制后 ION 占用均回到 0。
+  使用 `VI_OFFLINE_VPSS_ONLINE` 中间缓冲链路，无需 OpenCV 去马赛克；
+  板端手动入口和限制见 [GC2093 验证说明](gc2093-validation.md)。
+  已增加曝光/增益诊断及退出恢复的关闭锐化、固定低增益对照模式：
+  原噪声场景实测约 39 倍增益；固定明亮场景关闭锐化可减少颗粒，仍保持 29.99fps。
+  默认录像参数不变，固定低增益并非自动画质优化，明亮场景可能过曝。
+  `control` 录像模式支持另一 SSH 终端实时调整曝光、三路增益、前后锐化和亮度降噪，
+  使用 `gc2093-ctl.sh` 查询/修改/恢复；20 秒边调边录实测 601 帧、29.99fps。
+  参数只作用于本次录制，正常退出恢复，不保存为新默认值。
+  板端 Web 控制台支持 1080p 硬件码流实时预览、全屏、ISP 滑块、MP4 录像、
+  JPEG 拍照/原尺寸预览，以及选择删除的文件列表。
+  右侧曝光/增益/锐化/降噪松开即生效：曝光精确到 1μs，增益步进为 1/1024 倍，
+  不经过三位小数舍入；右侧运行统计上方的帧率/延迟使用固定宽度数字，
+  运行统计下方依次是最后一次操作结果、录像/抓拍照片按钮；两按钮分别居中于横向 1/3、2/3。
+  桌面设置区与左侧整个显示面板的下边沿对齐，而非图像下边沿；不再提供刷新网页按钮。
+  录像启停共用一个切换按钮，刷新网页不会停止板端录像；存储路径与剩余容量放在文件列表。
+  新文件名为 `YYYYMMDD-hhmmss.jpg` / `YYYYMMDD-hhmmss.mp4`，使用北京时间，
+  同秒冲突拒绝覆盖；旧 JPEG/H.264 文件仍可下载、预览照片及选择删除。
+  录像独立实时 copy-only 封装 MP4，无音频、无重编码，也不在停止后生成双份视频。
+  启动 `python3 -u /opt/gc2093-test/gc2093-web.py`，打开启动时打印的带令牌链接；
+  默认 USB 地址 `192.168.2.9:8080`，仅供可信本地网络，不自动开机启动。
+  实测浏览器边预览/调参/拍照边录制仍约 29.99fps。预览已改为逐帧 fMP4、
+  小缓冲追帧和 TCP_NODELAY：SDK 帧时间戳→预计显示的软件估算中位数约 182ms，
+  边录边拍约 203ms，尚未做光学端到端实测。页面仅显示延迟估算，测量语义保留在悬停说明中。
+  JPEG 已改为 VPSS 新鲜帧 → 硬件 JPEG 编码器，不再软件解码视频或软件编码照片。
+  自动曝光、前后锐化关闭、硬件 YNR=64 的极暗场实测：边录边拍 8 张，
+  HTTP 保存完成 0.32～0.43 秒，录像 29.99fps、无 >50ms 帧间隔，
+  预览延迟估算中位数约 172ms、P95 约 198ms。
+  录像写卡和 fsync 已独立为有界后台线程，慢卡只停止录像并报警，不持相机锁。
+  新界面/MP4 正式服务验收：352 帧完整解码、29.991fps，边录边拍三张 0.28～0.86 秒，
+  停止并完成 MP4 保存约 0.31 秒；预览软件估算中位数约 176ms、P95 约 210ms。
+  鼠标拖动期间轮询不覆盖，松开提交；键盘增益微调、手机首屏播放、全屏与 1:1 预览均已验证。
+  上述 ISP 参数是可恢复的当前会话设置，不写入 tuning bin；过强降噪会损失细节。
+  SDK 默认极暗场会把 ISO 推至十万以上，噪声让实际码率超过 8Mbps 目标，
+  拍照保存曾达 1.44 秒，预览也可能积压，不能保证所有光照/SD 卡都小于一秒。
+  板载 AI 仅完成[硬件识别方案调研](gc2093-hardware-ai-recognition.md)：
+  TPU 设备/驱动已就绪，但运行库、具体模型及与相机并行的推理仍待验证，未实现识别功能。
+  主机 RAW/ISP、录像控制、硬件 JPEG、Web/MP4 四组回归的原始结果见
+  [gc2093-host-regression.log](gc2093-host-regression.log)；实板数据及限制见 GC2093 验证说明。
 
 ## 尚未完成的计划
 
-现有记录未发现用户明确提出但尚未开发的新增功能，不推测或新增功能需求。
+GC2093 满帧率录像已完成 10/60 秒验证；小时级稳定性、不同 SD 卡吞吐、
+专用 ISP 画质调校仍未验证。手动 CLI 保存无音频 H.264 裸流；Web 在板端直接封装 MP4。
 11 月 8 日固件的启动、蓝灯 1 Hz 闪烁和 RNDIS SSH 已由用户确认。
 剩余待办属于验证：其他外设、实际分区扩容结果及板端经主机访问公网。
 旧开发机的 USB 网络配置不会随 SDK 自动迁移，不自动恢复 NAT 或修改主机网络。
@@ -90,12 +132,15 @@ bash host/ubuntu/dev.sh -c '
   `S08usbdev`、`S30gadget_nic`、`S31rndis_internet`，权限 `0755`。
 - 构建、下载、GLib 测试、镜像验证日志及来源/依赖清单见
   [development/](../install/soc_sg2002_licheervnano_sd/development/)，该目录被 Git 忽略。
-- 当前镜像的构建和验证记录分别为 `development/build-2026-11-08-resizefs-guard.log`
-  和 `development/image-verification-2026-11-08-resizefs-guard.log`，
+- 11 月 8 日的构建日志、验证日志和校验清单归档在
+  [development/2026-11-08/](../install/soc_sg2002_licheervnano_sd/development/2026-11-08/)，
+  不作为当前编译输入；仍被构建依赖的共享材料才放入 `development/common/`。
+- 当前镜像的构建和验证记录分别为 `development/2026-11-08/build-2026-11-08-resizefs-guard.log`
+  和 `development/2026-11-08/image-verification-2026-11-08-resizefs-guard.log`，
   分区内容、rootfs 几何、IP/MAC 标记、启动脚本及权限、ext4 一致性检查通过。
   仅重建 rootfs 和 SD 镜像，复用已验证的内核及引导文件。
   用户已确认实板启动成功、蓝灯 1 Hz 闪烁、RNDIS SSH 可用；其余验收不据此推定通过。
-- 只读校验：`sha256sum -c install/soc_sg2002_licheervnano_sd/development/firmware-2026-11-08-resizefs-guard.SHA256SUMS`。
+- 在 SDK 根目录执行只读校验：`sha256sum -c install/soc_sg2002_licheervnano_sd/development/2026-11-08/firmware-2026-11-08-resizefs-guard.SHA256SUMS`。
   ext4 检查使用 Buildroot 的 e2fsck 1.47.0；容器自带 1.46.5 不支持 `orphan_file`。
 - QtBase 原始正确 SHA256：
   `5622a9053154af9a353b8e8be217104c6af068b5b5aba8b07ef4fea2dc79fded`，
