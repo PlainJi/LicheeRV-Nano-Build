@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <sys/stat.h>
 #include <sys/ioctl.h>
+#include <sys/file.h>
 #include <inttypes.h>
 #include <signal.h>
 
@@ -602,6 +603,7 @@ CVI_S32 SAMPLE_MIPI_TX_ENABLE()
 }
 
 #ifdef ARCH_SG200X
+#include "auo620_backlight.h"
 static void auo620_signal_handler(int signal_number)
 {
 	(void)signal_number;
@@ -610,29 +612,7 @@ static void auo620_signal_handler(int signal_number)
 
 static int auo620_backlight(int level)
 {
-	const char *path = "/sys/class/misc/mipi-tx/device/backlight_gpio";
-	FILE *control = fopen(path, "w");
-	int result, observed = -1;
-
-	if (!control) {
-		perror(path);
-		return -1;
-	}
-	result = fprintf(control, "%d\n", level) < 0 ? -1 : 0;
-	if (fclose(control) != 0)
-		result = -1;
-	control = fopen(path, "r");
-	if (!control) {
-		perror(path);
-		return -1;
-	}
-	if (fscanf(control, "%d", &observed) != 1 || observed != level)
-		result = -1;
-	if (fclose(control) != 0)
-		result = -1;
-	if (result)
-		fprintf(stderr, "Cannot control backlight; use the matching test driver and disable boot splash.\n");
-	return result;
+	return auo620_set_backlight(level);
 }
 
 static int auo620_shutdown(void)
@@ -687,6 +667,8 @@ static int auo620_test(void)
 	enum VO_PATTERN_MODE pattern;
 	unsigned int data_lanes = 0, clock_lanes = 0;
 	int result = -1;
+	int display_lock;
+	bool layer_ready = false;
 
 	if (strcmp(auo620_test_mode, "bars") == 0)
 		pattern = VO_PAT_COLORBAR;
@@ -719,9 +701,17 @@ static int auo620_test(void)
 		fprintf(stderr, "AUO620 test requires two data lanes and one clock lane.\n");
 		return EXIT_FAILURE;
 	}
+	display_lock = open("/run/auo620-display.lock", O_CREAT | O_RDWR, 0600);
+	if (display_lock < 0 || flock(display_lock, LOCK_EX | LOCK_NB) != 0) {
+		perror("AUO620 display is already owned or lock unavailable");
+		if (display_lock >= 0)
+			close(display_lock);
+		return EXIT_FAILURE;
+	}
 	fd = open(MIPI_TX_NAME, O_RDWR | O_NONBLOCK);
 	if (fd < 0) {
 		perror(MIPI_TX_NAME);
+		close(display_lock);
 		return EXIT_FAILURE;
 	}
 	if (strcmp(auo620_test_mode, "off") == 0) {
@@ -753,7 +743,13 @@ static int auo620_test(void)
 	}
 	signal(SIGINT, auo620_signal_handler);
 	signal(SIGTERM, auo620_signal_handler);
-	if (CVI_VO_ShowPattern(0, pattern) != CVI_SUCCESS || mipi_tx_enable(fd) != 0 ||
+	/* Disabling the LVGL layer leaves a black window mask over test patterns. */
+	if (CVI_VO_EnableVideoLayer(0) != CVI_SUCCESS) {
+		fprintf(stderr, "Cannot enable VO layer for test pattern.\n");
+	} else {
+		layer_ready = true;
+	}
+	if (!layer_ready || CVI_VO_ShowPattern(0, pattern) != CVI_SUCCESS || mipi_tx_enable(fd) != 0 ||
 		auo620_backlight(1) != 0) {
 		fprintf(stderr, "Cannot enable VO test pattern.\n");
 	} else {
@@ -764,7 +760,12 @@ static int auo620_test(void)
 			sleep(1);
 		result = 0;
 	}
-	CVI_VO_ShowPattern(0, VO_PAT_BLACK);
+	if (layer_ready) {
+		if (CVI_VO_ShowPattern(0, VO_PAT_BLACK) != CVI_SUCCESS)
+			result = -1;
+		if (CVI_VO_DisableVideoLayer(0) != CVI_SUCCESS)
+			result = -1;
+	}
 	if (auo620_shutdown() != 0)
 		result = -1;
 	CVI_SYS_Exit();
@@ -774,6 +775,7 @@ shutdown_panel:
 		result = -1;
 close_device:
 	close(fd);
+	close(display_lock);
 	return result == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 #endif

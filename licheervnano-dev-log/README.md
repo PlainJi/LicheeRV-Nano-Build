@@ -112,6 +112,9 @@
   原始结果摘要见 [AUO620 实板验收记录](auo620-board-validation.log)。
   重新编译 U-Boot、内核/设备树、VPSS/MIPI 和屏幕程序后，已生成
   `2026-11-22-auo620-gc2093-validated.img`，位于上述 `images/` 目录。
+  **此文件已发现 SD 启动格式错误，不要再刷写**：错误注入了 SDK 顶层
+  `boot.sd` 的 CIMG 封装文件，而非 `rawimages/boot.sd` 原始 FIT。
+  字节回读一致并不等于 U-Boot 可启动；此前验收未覆盖新镜像冷启动。
   相机组合打包现在回读验证并注入重编的 `boot.sd` 与 `fip.bin`，不再复用旧内核，
   设备树背光 active-high、网页启动修复和 UTC+8 均包含在新镜像。
   34 项 Web/打包回归通过；31 个文件和 30 个运行程序/库的板端哈希与镜像一致。
@@ -120,6 +123,71 @@
   新驱动已在板端持久化，相机参数恢复、帧间隔异常为 0；
   本轮未刷卡，因此新 `boot.sd`/FIP 尚未进行整卡冷启动验收，ID/BTA 仍未通过。
   详细结果及镜像 SHA256 见 [屏幕/相机组合镜像验收](auo620-gc2093-image-validation.log)。
+  随后生成修复镜像 `2026-11-22-auo620-gc2093-bootfix.img`：
+  SD 的 `boot.sd` 改为原始 FIT，打包增加 FIT 头校验及 CIMG 拒绝回归。
+  34 项回归与镜像审计通过；用户自行刷写后已确认启动、相机正常。
+  SSH 实测新内核 `#7`（2026-11-22 编译）运行，约 29.997fps、gaps 0，
+  相机外部时钟/RESET 保护均为 Y；此次冷启动后的屏幕目视验收仍待手动执行。
+
+## 应用开发：驱动自启与手动 LVGL
+
+当前板端和 SDK 启动脚本已同步：相机 VI/VPSS/VO 保持原有自启；
+存在 AUO620 测试包时，`S00kmod` 自动加载 MIPI TX，
+使用 `test_takeover=1 backlight_active=1`。`S04backlight` 不再抢回 PWM10，
+背光初始关闭，由显示应用初始化屏幕并打开。没有自动启动屏幕测试或 LVGL。
+经允许重启一次后，实测两组驱动已自动加载，显示设备节点存在，
+背光为 0，相机约 29.990fps、gaps 0，外部时钟/RESET 保护均为 Y。
+
+板端手动执行：
+
+```sh
+/opt/lvgl-demo/lvgl-demo
+# 或运行 30 秒后退出
+/opt/lvgl-demo/lvgl-demo --seconds 30
+```
+
+当前程序已替换为 LVGL 8.3.11 官方 `lv_demo_benchmark`，旧自制界面已移除。
+自动测试矩形、阴影、文本、图像变换和透明混合等场景，完成后保留 Weighted FPS
+结果表，终端也输出官方结果。完整测试请不带 `--seconds` 执行；
+限时参数只用于短测，可能在结果生成前退出。无触摸输入，不显示相机画面。
+官方 FPS 是渲染耗时统计，不等同于屏幕实际送帧率；并行相机会影响测试负载。
+Ctrl-C 退出会关闭显示和背光。
+屏幕测试与 LVGL 均不再要求 `--hardware-checked`；该参数只表示人工确认，
+并非硬件检测，保留旧命令兼容。首次连接仍需核对接线和供电。
+程序与 `sample_dsi` 共用显示锁，不能同时运行。私有 VB 池不重设相机的全局池。
+已交叉编译为静态 RISC-V 程序，完成真实 LVGL 主机渲染及启动脚本回归。
+之前自制界面的首次实屏执行暴露了 SDK VO 多进程打开缺陷：只有首个文件被设置
+`private_data`，相机已打开 VO 时，LVGL 的 mmap 因空上下文卡在内核，
+并持续占用显示锁。已改为每次打开均设置文件上下文，保留首开硬件初始化，
+并对无效映射上下文返回错误；新模块已持久部署，经允许强制重启后生效。
+同时修正显示缓冲数量为驱动要求的最少 3 个，并增加初始化进度输出。
+旧界面经用户授权实屏运行 10 秒，提交 126 帧并正常退出，用户确认画面正常、有动画。
+VO 双文件打开/映射及镜像替换回归通过；显示路径现在不依赖停掉相机。
+随后修复 LVGL 退出后色条被黑色窗口遮罩覆盖的问题：色条测试显式启用
+VO 层以清除遮罩，结束后关闭该层，失败清理也保留。
+已验证 LVGL → 色条 → LVGL 切换，用户确认 30 秒完整色条正常；
+相机保持约 29.992fps、gaps 0，无需重启或重载驱动。
+相机 Web 服务继续自启；自行开发直接占用 VI/VPSS 的相机程序前，应先停止
+`/etc/init.d/S99gc2093-web stop`，避免重复占用相机。
+
+适配源码完整保存在 `licheervnano-dev-log/lvgl-demo/main.c`，配置与构建入口为
+同目录的 `lv_conf.h`、`Makefile`；背光共用
+`middleware/v2/component/panel/sg200x/auo620_backlight.h`。
+官方 benchmark 和资源直接编译自固定版本的上游缓存，未修改其场景代码。
+SDK 构建容器内执行
+`bash licheervnano-dev-log/build-lvgl-demo.sh`，产物位于
+`install/soc_sg2002_licheervnano_sd/development/lvgl-demo/`。
+官方源码下载固定 SHA256，并随程序附带 MIT 许可证 `LVGL-LICENCE.txt`；
+缓存与二进制不提交 Git。`package-auo620-test.sh` 现在默认同时包含屏幕测试、
+GC2093 相机/Web demo 和官方 LVGL benchmark；后者位于 `/opt/lvgl-demo/`，
+不加入自启。仅在明确需要精简包时用 `GC2093_CAMERA_TEST=0` 或 `LVGL_DEMO=0`。
+板端 33 个持久脚本、相机/屏幕程序、模块及网络配置已与 SDK 精确核对一致。
+新官方界面完成全部场景与结果表的主机渲染回归，实屏和新镜像启动留给用户验收。
+新镜像为 `install/soc_sg2002_licheervnano_sd/images/2026-11-22-auo620-gc2093-lvgl-benchmark.img`，
+默认加载相机/屏幕驱动，屏幕和 LVGL 仍由用户手动执行；此次不刷卡。
+该镜像已完成 35 个文件回读匹配、30 个运行依赖核验、原始 FIT/FIP、
+ext4 和分区审计；SHA256 及验证范围见
+[镜像验收记录](auo620-gc2093-image-validation.log)，旁边提供 `.img.sha256`。
 
 ## 尚未完成的计划
 

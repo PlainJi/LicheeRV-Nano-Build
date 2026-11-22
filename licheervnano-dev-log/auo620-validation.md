@@ -44,15 +44,34 @@ verify the actual board revision and cable before applying power.
 ## Package choices
 
 `auo620-2lane-test.img` is based on the existing November 8 resizefs-guard image.
-The boot components, partition geometry, RNDIS settings and init scripts are
-preserved. The MIPI and VPSS modules are replaced and `/opt/auo620-test` is added.
-There is no new automatic panel initialization or test on boot. The original
-module is retained in the test directory. Existing boot/display behavior is
-otherwise unchanged; stop any application or boot splash using VO before testing.
+The boot components, partition geometry and RNDIS settings are preserved.
+The MIPI, VPSS and VO modules are replaced and `/opt/auo620-test` is added.
+The current packager also updates `S00kmod` and `S04backlight`: when the AUO620
+package is present, MIPI TX loads with `test_takeover=1 backlight_active=1`;
+the backlight stays off and the PWM startup step is skipped. Older test images
+required manual driver installation. There is no automatic panel initialization
+or test on boot. The original module is retained in the test directory.
+Stop any application or boot splash using VO before testing.
+
+Current packaging includes the camera/Web demo and official LVGL 8.3.11
+`lv_demo_benchmark` by default, with its MIT license and without display autostart.
+Explicit `GC2093_CAMERA_TEST=0` or `LVGL_DEMO=0` selects a reduced package.
+See the development README for build
+and manual execution commands. The demo and `sample_dsi` share a display lock;
+they do not acquire the camera's VI/VPSS pipeline.
+Pattern tests enable the VO layer to clear the black window mask left by an
+exited display application, then disable the layer on cleanup. The updated
+program has been visually validated with full colorbars after running LVGL.
+The VO update fixes missing per-file context when the camera has already opened
+VO: older modules can hang on a second process's shared-context mmap. LVGL uses
+the required minimum of three display buffers. Updating a live VO module requires
+stopping all consumers or rebooting; never force-unload it.
 
 `auo620-test.tar.gz` can instead be copied to the matching existing firmware.
 It contains the program, matching MIPI/VPSS modules, original MIPI module, wrapper and this
 document. The kernel must be `5.10.4-tag-`. Never use force-load options.
+This standalone tarball does not update VO; using LVGL concurrently with the
+camera on old firmware also requires the rebuilt VO module.
 
 Example transfer (RNDIS address from the existing image; confirm it is reachable):
 
@@ -62,7 +81,7 @@ ssh root@192.168.2.9
 cd /root
 tar -xzf auo620-test.tar.gz
 cd auo620-test
-sh auo620-test.sh install-driver --hardware-checked
+sh auo620-test.sh install-driver
 ```
 
 `install-driver` explicitly takes over boot display timing and switches the
@@ -70,7 +89,8 @@ schematic-verified Nano PWR_GPIO2 pad from PWM10 to GPIO. The driver validates
 the GPIO controller, pin and mux before changing it. The Nano AW9962 backlight
 CTRL signal is active high; the wrapper overrides old device-tree polarity.
 Normal module loading without `test_takeover=1` does not change the pinmux.
-Do not restart `S04backlight` during a test: it reclaims the pad as PWM10.
+Do not restart an old firmware's `S04backlight` during a test: it reclaims the
+pad as PWM10. The updated script skips PWM when the AUO620 package is installed.
 
 For an existing firmware, `install-driver` replaces only MIPI, not shared VPSS.
 Updating VPSS requires stopping camera/display consumers and unloading dependent
@@ -82,14 +102,15 @@ force unload. A reboot of the old image restores its original module.
 
 ## On-board tests
 
-For the new test image:
+For a current image, MIPI TX is already loaded at boot; omit `install-driver`.
+For an older test image, install it manually:
 
 ```sh
 ssh root@192.168.2.9
 cd /opt/auo620-test
 uname -r
-sh auo620-test.sh install-driver --hardware-checked
-sh auo620-test.sh probe --hardware-checked
+sh auo620-test.sh install-driver
+sh auo620-test.sh probe
 ```
 
 `probe` turns backlight off, configures the host and resets the panel, then reads
@@ -106,12 +127,12 @@ power/Gamma registers. BTA failure alone cannot prove the panel is damaged.
 Only after the hardware checks and communication investigation:
 
 ```sh
-sh auo620-test.sh bars --hardware-checked 10
-sh auo620-test.sh red --hardware-checked 10
-sh auo620-test.sh green --hardware-checked 10
-sh auo620-test.sh blue --hardware-checked 10
-sh auo620-test.sh black --hardware-checked 10
-sh auo620-test.sh off --hardware-checked
+sh auo620-test.sh bars 10
+sh auo620-test.sh red 10
+sh auo620-test.sh green 10
+sh auo620-test.sh blue 10
+sh auo620-test.sh black 10
+sh auo620-test.sh off
 ```
 
 Duration is 1..600 seconds, default 30. SIGINT/SIGTERM during the pattern loop
@@ -137,8 +158,8 @@ brightness. Backlight alone does not demonstrate DSI compatibility.
 ## Rollback
 
 ```sh
-sh auo620-test.sh off --hardware-checked
-sh auo620-test.sh restore-driver --hardware-checked
+sh auo620-test.sh off
+sh auo620-test.sh restore-driver
 ```
 
 On the new image this restores the driver only until reboot. To restore the
@@ -164,9 +185,12 @@ docker run --rm --pull never --user "$(id -u):$(id -g)" \
 
 The packager checks manufacturer data, module vermagic, embedded file readback,
 ext4 integrity and unchanged partition geometry. With `GC2093_CAMERA_TEST=1`,
-it also injects and reads back the rebuilt SDK `boot.sd` and `fip.bin`, so rebuild
+it also injects and reads back the rebuilt SDK `rawimages/boot.sd` and `fip.bin`, so rebuild
 U-Boot and the kernel first; the camera build must retain
 `KCFLAGS=-DGC2093_EXTERNAL_CLOCK`. Screen-only packaging preserves boot bytes.
+The FAT filename remains `boot.sd`, but its contents must be raw FIT starting
+with `d00dfeed`. The SDK top-level `boot.sd` contains a 128-byte CIMG flashing
+container header and must never be used as the SD boot file.
 SHA256SUMS covers the image
 and transfer package. Verify it in the generated directory with `sha256sum -c SHA256SUMS`.
 

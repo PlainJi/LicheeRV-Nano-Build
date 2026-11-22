@@ -20,6 +20,8 @@ def main():
     parser.add_argument("--authorized-keys", type=Path, required=True)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--extract-web", type=Path)
+    parser.add_argument("--require-lvgl", action="store_true",
+                        help="Require the official LVGL benchmark and license in a combined image")
     args = parser.parse_args()
     sdk = Path(__file__).resolve().parents[1]
     host = sdk / "buildroot/output/host"
@@ -96,6 +98,7 @@ def main():
             "/mnt/system/ko/loadsystemko.sh": overlay + "/mnt/system/ko/loadsystemko.sh",
             "/mnt/system/ko/soph_mipi_rx.ko": "osdrv/interdrv/v2/cif/soph_mipi_rx.ko",
             "/mnt/system/ko/soph_mipi_tx.ko": "osdrv/interdrv/v2/vo/soph_mipi_tx.ko",
+            "/mnt/system/ko/soph_vo.ko": "osdrv/interdrv/v2/vo/soph_vo.ko",
             "/mnt/system/ko/soph_vpss.ko": "osdrv/interdrv/v2/vpss/soph_vpss.ko",
             "/opt/auo620-test/sample_dsi": "middleware/v2/sample/mipi_tx/sample_dsi",
             "/opt/auo620-test/soph_mipi_tx.ko": "osdrv/interdrv/v2/vo/soph_mipi_tx.ko",
@@ -113,9 +116,22 @@ def main():
             "gc2093-ctl.sh", "gc2093-raw-preview.py",
         ):
             matches["/opt/gc2093-test/" + name] = "licheervnano-dev-log/" + name
-        for name in ("S00kmod", "S02config", "S08usbdev", "S30gadget_nic",
+        for name in ("S00kmod", "S02config", "S04backlight", "S08usbdev", "S30gadget_nic",
                      "S31rndis_internet", "S99gc2093-web"):
             matches["/etc/init.d/" + name] = overlay + "/etc/init.d/" + name
+        lvgl_present = "Inode:" in metadata("/opt/lvgl-demo/lvgl-demo")
+        assert not args.require_lvgl or lvgl_present, "Required LVGL benchmark is missing"
+        if lvgl_present:
+            for name in ("lvgl-demo", "LVGL-LICENCE.txt"):
+                matches["/opt/lvgl-demo/" + name] = (
+                    "install/soc_sg2002_licheervnano_sd/development/lvgl-demo/" + name)
+            assert "Mode:  0755" in metadata("/opt/lvgl-demo/lvgl-demo")
+            elf = subprocess.check_output(
+                ["readelf", "-h", "-l", str(dump("/opt/lvgl-demo/lvgl-demo"))], text=True)
+            assert "RISC-V" in elf and "ELF64" in elf and "INTERP" not in elf
+            symbols = subprocess.check_output(
+                ["readelf", "-Ws", str(dump("/opt/lvgl-demo/lvgl-demo"))], text=True)
+            assert re.search(r"FUNC.*\blv_demo_benchmark$", symbols, re.M), "Not the official benchmark"
         for remote, source in matches.items():
             data = dump(remote).read_bytes()
             assert data == (sdk / source).read_bytes(), "Source mismatch: " + remote
@@ -155,7 +171,7 @@ def main():
             elf = subprocess.check_output(["readelf", "-h", "-l", str(dump(path))], text=True)
             assert "RISC-V" in elf and "ELF64" in elf and "INTERP" not in elf, path
         for path in ("/mnt/system/ko/soph_mipi_rx.ko", "/mnt/system/ko/soph_mipi_tx.ko",
-                     "/mnt/system/ko/soph_vpss.ko"):
+                     "/mnt/system/ko/soph_vo.ko", "/mnt/system/ko/soph_vpss.ko"):
             assert b"vermagic=5.10.4-tag- preempt mod_unload riscv" in dump(path).read_bytes(), path
 
         libraries = set()
@@ -205,8 +221,11 @@ def main():
                 "mcopy", "-i", str(image) + "@@" + str(boot_start * 512),
                 "::" + name, str(destination),
             ], check=True, capture_output=True)
-            source = (sdk / "install/soc_sg2002_licheervnano_sd" / name if name in ("fip.bin", "boot.sd")
+            source = (sdk / "install/soc_sg2002_licheervnano_sd/rawimages/boot.sd" if name == "boot.sd"
+                      else sdk / "install/soc_sg2002_licheervnano_sd/fip.bin" if name == "fip.bin"
                       else sdk / "build/boards/sg200x/sg2002_licheervnano_sd" / name)
+            if name == "boot.sd":
+                assert destination.read_bytes()[:4] == b"\xd0\x0d\xfe\xed", "SD boot.sd is not raw FIT"
             if source.exists():
                 assert destination.read_bytes() == source.read_bytes(), name
             else:

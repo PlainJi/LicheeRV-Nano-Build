@@ -2002,14 +2002,12 @@ static void _vo_sw_init(struct cvi_vo_dev *vdev)
 int vo_open(struct inode *inode, struct file *file)
 {
 	int ret = 0;
+	struct cvi_vo_dev *vdev;
+
+	vdev = container_of(inode->i_cdev, struct cvi_vo_dev, cdev);
+	file->private_data = vdev;
 
 	if (!atomic_read(&dev_open_cnt)) {
-		struct cvi_vo_dev *vdev;
-
-		vdev = container_of(inode->i_cdev, struct cvi_vo_dev, cdev);
-
-		file->private_data = vdev;
-
 		if (vdev->clk_sc_top)
 			clk_prepare_enable(vdev->clk_sc_top);
 		if (vdev->clk_disp)
@@ -2083,7 +2081,11 @@ int vo_mmap(struct file *file, struct vm_area_struct *vma)
 	unsigned long vm_start = vma->vm_start;
 	unsigned int vm_size = vma->vm_end - vma->vm_start;
 	unsigned int offset = vma->vm_pgoff << PAGE_SHIFT;
-	void *pos = vdev->shared_mem;
+	void *pos;
+
+	if (!vdev || !vdev->shared_mem)
+		return -ENODEV;
+	pos = vdev->shared_mem;
 
 	if ((vm_size + offset) > VO_SHARE_MEM_SIZE)
 		return -EINVAL;

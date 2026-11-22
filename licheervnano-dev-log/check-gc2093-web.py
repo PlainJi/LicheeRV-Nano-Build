@@ -834,12 +834,17 @@ const api = async () => status;
     def test_image_packager_replaces_boot_with_rebuilt_sdk_payload(self):
         self.muxer_patch.stop()
         source = Path(__file__).with_name("package-auo620-test.sh").read_text()
-        snippet = '    mcopy -o -i "$staged_image@@$boot_offset"'
+        snippet = '    boot_fit='
         snippet += source.split(snippet, 1)[1].split(
-            '\n    mcopy -o -i "$staged_image@@$boot_offset"', 1)[0]
-        boot = self.output / "install/soc_sg2002_licheervnano_sd/boot.sd"
+            '\n    mcopy -o -i "$staged_image@@$boot_offset" "$sdk/install/soc_sg2002_licheervnano_sd/fip.bin"', 1)[0]
+        boot = self.output / "install/soc_sg2002_licheervnano_sd/rawimages/boot.sd"
         boot.parent.mkdir(parents=True)
-        boot.write_bytes(b"rebuilt kernel and active-high device tree")
+        payload = b"rebuilt kernel and active-high device tree"
+        raw_fit = struct.pack(">10I", 0xd00dfeed, 80 + len(payload),
+                              56, 80, 40, 17, 16, 0, len(payload), 24) + b"\0" * 40 + payload
+        boot.write_bytes(raw_fit)
+        container = boot.parent.parent / "boot.sd"
+        container.write_bytes(b"CIMG" + b"\0" * 124 + raw_fit)
         old = self.output / "old-boot.sd"
         old.write_bytes(b"old kernel")
         image = self.output / "test.img"
@@ -859,6 +864,13 @@ const api = async () => status;
         self.assertEqual((self.output / "boot-readback.sd").read_bytes(), boot.read_bytes())
         with image.open("rb") as handle:
             self.assertEqual(handle.read(512), b"P" * 512)
+        boot.write_bytes(container.read_bytes())
+        result = web.subprocess.run(
+            ["bash", "-c", "set -euo pipefail\n" + prefix + snippet],
+            capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requires raw FIT", result.stderr)
+        self.assertEqual((self.output / "boot-readback.sd").read_bytes(), raw_fit)
         boot.unlink()
         result = web.subprocess.run(
             ["bash", "-c", "set -euo pipefail\n" + prefix + snippet],

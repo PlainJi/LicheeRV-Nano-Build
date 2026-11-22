@@ -75,3 +75,47 @@ Limits:
   Panel ID/BTA still times out; no verified panel ID or model identification.
   Screen test remains manual and does not display camera frames on the LCD.
   Touch, optical refresh rate, backlight current and long-term stability untested.
+
+CORRECTION after user cold-boot attempt, 2026-11-22 20:20:
+  Do not flash the above validated.img again: its SD boot.sd was incorrectly
+  copied from the SDK CIMG flashing-container output rather than rawimages/boot.sd.
+  Working offline image boot.sd starts with FIT d00dfeed at byte 0.
+  The failed image starts with CIMG 43494d47; FIT starts at byte 128.
+  U-Boot loads FAT boot.sd and passes its beginning directly to bootm.
+  Previous source/hash checks passed despite this format error; they did not
+  establish cold-boot success. The live tests used the older running kernel.
+  The packager now selects rawimages/boot.sd and checks the raw FIT header before
+  injection. Its regression exercises both SDK artifacts and rejects CIMG input.
+
+Corrected image:
+  2026-11-22-auo620-gc2093-bootfix.img
+  SHA256: 9a28eea4c05453cf053012dec1cd48b3c0d359e9a2f9d963fbe55d2dba42e3ab
+  All 34 regressions and corrected image audit passed.
+  User independently flashed and powered on; reports camera working.
+  SSH confirms rebuilt kernel #7 PREEMPT Sun Nov 22 10:31:53 UTC 2026.
+  Live camera: online, 12967 frames, 29.996616 fps, gaps 0, no recording.
+  external_sensor_clock=Y and skip_sensor_reset=Y.
+  This confirms corrected-image cold boot and camera service, not a full
+  post-flash card readback. Screen tools are present; MIPI test driver is not
+  auto-loaded. New cold-boot screen visual testing remains manual/pending.
+
+Official benchmark combined image, 2026-11-22:
+  2026-11-22-auo620-gc2093-lvgl-benchmark.img
+  SHA256: e59cd7c6cbe7e79be4540186ecd15dc9f28a70fd18f13a362878d516cfe900e8
+  Size: 1694499328 bytes.
+  Default payload: AUO620 screen tests, GC2093 camera/Web demo,
+  and the unmodified official LVGL 8.3.11 lv_demo_benchmark with assets/fonts.
+  Preserves tested RGB888 VO/MIPI adapter, private VB pool, display lock,
+  active-high backlight handling and Ctrl-C cleanup. No display demo autostart.
+  Includes VO per-file context fix and pattern-layer mask cleanup fix.
+  Camera and AUO620 MIPI drivers load at boot; PWM does not reclaim backlight.
+  Board/SDK comparison: 33 persistent files matched before benchmark replacement.
+  Official benchmark: all scenes completed and Weighted FPS summary generated
+  by accelerated native regression; 4 LVGL tests, 3 startup tests,
+  4 native display-driver tests and 34 Web/packaging tests passed.
+  Image audit: 35 application/config/module/license matches and 30 runtime
+  dependency files verified, including static official benchmark entry point.
+  Original FIT boot.sd and rebuilt FIP matched SDK exactly; CIMG rejected.
+  Partition geometry, ext4, UTC+8, SSH key permissions and default apps passed.
+  No SD write, reboot or official-benchmark optical validation in this task.
+  New image boot, screen and camera acceptance are for the user after flashing.

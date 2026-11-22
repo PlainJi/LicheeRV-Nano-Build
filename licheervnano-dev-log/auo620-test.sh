@@ -5,15 +5,19 @@ test_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 mode=${1:-help}
 case "$mode" in
     help)
-        echo "Usage: sh $0 {install-driver|restore-driver|probe|bars|red|green|blue|black|off} --hardware-checked [seconds]"
+        echo "Usage: sh $0 {install-driver|restore-driver|probe|bars|red|green|blue|black|off} [seconds]"
         echo "Confirm cable pin order, power rails, RESET level and backlight current before testing."
         exit 0
         ;;
     install-driver|restore-driver|probe|bars|red|green|blue|black|off) ;;
     *) echo "Unknown mode: $mode" >&2; exit 1 ;;
 esac
-if [ "${2:-}" != "--hardware-checked" ]; then
-    echo "Hardware confirmation required; do not test with the reversed cable." >&2
+shift
+if [ "${1:-}" = "--hardware-checked" ]; then
+    shift
+fi
+if [ "$#" -gt 1 ]; then
+    echo "Expected at most one duration argument." >&2
     exit 1
 fi
 if [ "$(id -u)" != 0 ] || [ "$(uname -m)" != riscv64 ]; then
@@ -49,11 +53,11 @@ case "$mode" in
 esac
 if [ ! -w /sys/class/misc/mipi-tx/device/backlight_gpio ]; then
     echo "Matching driver/backlight control unavailable. Stop any boot splash or display process first." >&2
-    echo "For an existing image, run install-driver with the hardware confirmation flag." >&2
+    echo "For an existing image, run install-driver." >&2
     exit 1
 fi
 if [ ! -c /dev/mipi-tx ]; then
     echo "Missing /dev/mipi-tx; inspect dmesg and the SDK module load results." >&2
     exit 1
 fi
-exec "$test_dir/sample_dsi" --auo620-test "$mode" --seconds "${3:-30}"
+exec "$test_dir/sample_dsi" --auo620-test "$mode" --seconds "${1:-30}"

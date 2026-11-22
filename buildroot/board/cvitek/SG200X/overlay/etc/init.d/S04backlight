@@ -2,6 +2,10 @@
 
 if [ "$1" = "start" ]
 then
+	if [ -r /opt/auo620-test/auo620-test.sh ]; then
+		echo "AUO620 backlight is controlled by the display application"
+		exit 0
+	fi
 	# . /etc/profile
 	if [ ! -e /boot/alpha ]
 	then

@@ -8,10 +8,20 @@ export PATH="$sdk/buildroot/output/host/bin:$PATH"
 export LD_LIBRARY_PATH="$sdk/buildroot/output/host/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 base=${1:?Usage: package-auo620-test.sh BASE_IMAGE [OUTPUT_DIRECTORY]}
 base=$(realpath "$base")
-camera=${GC2093_CAMERA_TEST:-0}
+camera=${GC2093_CAMERA_TEST:-1}
+LVGL_DEMO=${LVGL_DEMO:-1}
+for option in "$camera" "$LVGL_DEMO"; do
+    case "$option" in
+        0|1) ;;
+        *) echo "GC2093_CAMERA_TEST and LVGL_DEMO must be 0 or 1" >&2; exit 1 ;;
+    esac
+done
 label=auo620-2lane-test
 if [[ "$camera" == 1 ]]; then
     label=gc2093-photo-test
+fi
+if [[ "$LVGL_DEMO" == 1 ]]; then
+    label="$label-lvgl-benchmark"
 fi
 output=${2:-"$sdk/install/soc_sg2002_licheervnano_sd/development/$label-$(date +%F)"}
 output=$(realpath -m "$output")
@@ -58,13 +68,16 @@ test ! -e "$image"
 geometry=$(python3 -c 'import struct,sys; from pathlib import Path; path=Path(sys.argv[1]); header=path.open("rb").read(512); assert header[510:512]==b"\x55\xaa"; boot=header[446:462]; entry=header[462:478]; assert boot[4] in (0xb,0xc,0xe) and entry[4]==0x83; boot_start,boot_count=struct.unpack_from("<II",boot,8); start,count=struct.unpack_from("<II",entry,8); assert count>0 and boot_count>0 and boot_start+boot_count<=start and (start+count)*512==path.stat().st_size; print(boot_start*512,boot_count*512,start*512,count*512)' "$base")
 read -r boot_offset boot_size root_offset root_size <<< "$geometry"
 module="$sdk/osdrv/interdrv/v2/vo/soph_mipi_tx.ko"
+vo_module="$sdk/osdrv/interdrv/v2/vo/soph_vo.ko"
 vpss_module="$sdk/osdrv/interdrv/v2/vpss/soph_vpss.ko"
 program="$sdk/middleware/v2/sample/mipi_tx/sample_dsi"
 test -r "$module"
+test -r "$vo_module"
 test -r "$vpss_module"
 test -x "$program"
 python3 "$sdk/licheervnano-dev-log/check-auo620.py" --reference "$sdk/../hardware/lcd/AUO6.2-8394F-test自写.txt"
 python3 "$sdk/licheervnano-dev-log/check-auo620-driver.py"
+python3 "$sdk/licheervnano-dev-log/check-auo620-startup.py"
 mkdir -p "$(dirname "$output")" "$image_dir"
 work=$(mktemp -d "$(dirname "$output")/.camera-package.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -76,6 +89,7 @@ e2fsck -fn "$rootfs"
 debugfs -R "dump /mnt/system/ko/soph_mipi_tx.ko $package_dir/auo620-test/original-soph_mipi_tx.ko" "$rootfs"
 original_version=$(strings "$package_dir/auo620-test/original-soph_mipi_tx.ko" | grep '^vermagic=')
 test "$original_version" = "$(strings "$module" | grep '^vermagic=')"
+test "$original_version" = "$(strings "$vo_module" | grep '^vermagic=')"
 test "$original_version" = "$(strings "$vpss_module" | grep '^vermagic=')"
 test "$original_version" = 'vermagic=5.10.4-tag- preempt mod_unload riscv'
 cp "$module" "$package_dir/auo620-test/soph_mipi_tx.ko"
@@ -92,6 +106,10 @@ debugfs -w -R 'rm /mnt/system/ko/soph_mipi_tx.ko' "$rootfs"
 debugfs -w -R "write $module /mnt/system/ko/soph_mipi_tx.ko" "$rootfs"
 debugfs -R "dump /mnt/system/ko/soph_mipi_tx.ko $work/module-readback.ko" "$rootfs"
 cmp "$module" "$work/module-readback.ko"
+debugfs -w -R 'rm /mnt/system/ko/soph_vo.ko' "$rootfs"
+debugfs -w -R "write $vo_module /mnt/system/ko/soph_vo.ko" "$rootfs"
+debugfs -R "dump /mnt/system/ko/soph_vo.ko $work/vo-readback.ko" "$rootfs"
+cmp "$vo_module" "$work/vo-readback.ko"
 debugfs -w -R 'rm /mnt/system/ko/soph_vpss.ko' "$rootfs"
 debugfs -w -R "write $vpss_module /mnt/system/ko/soph_vpss.ko" "$rootfs"
 debugfs -R "dump /mnt/system/ko/soph_vpss.ko $work/vpss-readback.ko" "$rootfs"
@@ -99,6 +117,36 @@ cmp "$vpss_module" "$work/vpss-readback.ko"
 debugfs -R "dump /opt/auo620-test/sample_dsi $work/program-readback" "$rootfs"
 cmp "$program" "$work/program-readback"
 debugfs -R 'stat /opt/auo620-test/sample_dsi' "$rootfs" 2>&1 | grep 'Mode:  0755'
+for name in S00kmod S04backlight; do
+    script="$sdk/buildroot/board/cvitek/SG200X/overlay/etc/init.d/$name"
+    sh -n "$script"
+    debugfs -w -R "rm /etc/init.d/$name" "$rootfs"
+    debugfs -w -R "write $script /etc/init.d/$name" "$rootfs"
+    debugfs -w -R "set_inode_field /etc/init.d/$name mode 0100755" "$rootfs"
+    debugfs -R "dump /etc/init.d/$name $work/display-startup-readback" "$rootfs"
+    cmp "$script" "$work/display-startup-readback"
+done
+if [[ "$LVGL_DEMO" == 1 ]]; then
+    demo="$sdk/install/soc_sg2002_licheervnano_sd/development/lvgl-demo"
+    test -x "$demo/lvgl-demo"
+    test -s "$demo/LVGL-LICENCE.txt"
+    readelf -h "$demo/lvgl-demo" | grep -F 'RISC-V'
+    readelf -Ws "$demo/lvgl-demo" | grep -E 'FUNC.* lv_demo_benchmark$'
+    if readelf -l "$demo/lvgl-demo" | grep -q INTERP; then
+        echo "LVGL demo must be statically linked" >&2
+        exit 1
+    fi
+    mkdir -p "$package_dir/lvgl-demo"
+    cp "$demo/lvgl-demo" "$demo/LVGL-LICENCE.txt" "$package_dir/lvgl-demo/"
+    debugfs -w -R 'mkdir /opt/lvgl-demo' "$rootfs"
+    for name in lvgl-demo LVGL-LICENCE.txt; do
+        debugfs -w -R "write $demo/$name /opt/lvgl-demo/$name" "$rootfs"
+        debugfs -R "dump /opt/lvgl-demo/$name $work/lvgl-readback" "$rootfs"
+        cmp "$demo/$name" "$work/lvgl-readback"
+        rm "$work/lvgl-readback"
+    done
+    debugfs -w -R 'set_inode_field /opt/lvgl-demo/lvgl-demo mode 0100755' "$rootfs"
+fi
 if [[ "$camera" == 1 ]]; then
     python3 "$sdk/licheervnano-dev-log/check-gc2093-photo.py"
     python3 "$sdk/licheervnano-dev-log/check-gc2093-video.py"
@@ -142,7 +190,7 @@ if [[ "$camera" == 1 ]]; then
     debugfs -w -R "write $sdk/licheervnano-dev-log/gc2093-photo.ini /etc/gc2093-photo.ini" "$rootfs"
     debugfs -R "dump /etc/gc2093-photo.ini $work/camera-config-readback" "$rootfs"
     cmp "$sdk/licheervnano-dev-log/gc2093-photo.ini" "$work/camera-config-readback"
-    for name in S00kmod S02config S31rndis_internet S99gc2093-web; do
+    for name in S02config S31rndis_internet S99gc2093-web; do
         script="$sdk/buildroot/board/cvitek/SG200X/overlay/etc/init.d/$name"
         sh -n "$script"
         debugfs -w -R "rm /etc/init.d/$name" "$rootfs"
@@ -188,9 +236,27 @@ staged_image="$work/test.img"
 cp --reflink=auto --sparse=always "$base" "$staged_image"
 dd if="$rootfs" of="$staged_image" bs=512 seek=$((root_offset / 512)) conv=notrunc,sparse status=progress
 if [[ "$camera" == 1 ]]; then
-    mcopy -o -i "$staged_image@@$boot_offset" "$sdk/install/soc_sg2002_licheervnano_sd/boot.sd" ::boot.sd
+    boot_fit="$sdk/install/soc_sg2002_licheervnano_sd/rawimages/boot.sd"
+    python3 - "$boot_fit" <<'PY'
+from pathlib import Path
+import struct
+import sys
+
+path = Path(sys.argv[1])
+with path.open("rb") as source:
+    header = source.read(40)
+if len(header) != 40 or header[:4] != b"\xd0\x0d\xfe\xed":
+    raise SystemExit("SD boot.sd requires raw FIT, not a CIMG flashing container")
+magic, size, structure, strings, reserve, version, compatible, cpu, strings_size, structure_size = struct.unpack(">10I", header)
+if not (40 <= size <= path.stat().st_size and version >= 17 and compatible <= 17
+        and 40 <= structure < size and structure + structure_size <= size
+        and 40 <= strings <= size and strings + strings_size <= size
+        and 40 <= reserve < size and reserve % 8 == 0):
+    raise SystemExit("Invalid raw FIT header for SD boot.sd")
+PY
+    mcopy -o -i "$staged_image@@$boot_offset" "$boot_fit" ::boot.sd
     mcopy -i "$staged_image@@$boot_offset" ::boot.sd "$work/boot-readback.sd"
-    cmp "$sdk/install/soc_sg2002_licheervnano_sd/boot.sd" "$work/boot-readback.sd"
+    cmp "$boot_fit" "$work/boot-readback.sd"
     mcopy -o -i "$staged_image@@$boot_offset" "$sdk/install/soc_sg2002_licheervnano_sd/fip.bin" ::fip.bin
     mcopy -i "$staged_image@@$boot_offset" ::fip.bin "$work/fip-readback.bin"
     cmp "$sdk/install/soc_sg2002_licheervnano_sd/fip.bin" "$work/fip-readback.bin"
@@ -208,6 +274,9 @@ fi
 mv -n "$staged_image" "$image"
 mv -T "$package_dir" "$output"
 (cd "$output" && sha256sum "../../images/$image_name" *.tar.gz auo620-test/* > SHA256SUMS)
+if [[ "$LVGL_DEMO" == 1 ]]; then
+    (cd "$output" && sha256sum lvgl-demo/* >> SHA256SUMS)
+fi
 if [[ "$camera" == 1 ]]; then
     (cd "$output" && sha256sum gc2093-test/* >> SHA256SUMS)
 fi

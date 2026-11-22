@@ -17,7 +17,14 @@ insmod /mnt/system/ko/soph_vi.ko
 insmod /mnt/system/ko/soph_vpss.ko
 insmod /mnt/system/ko/soph_dwa.ko
 insmod /mnt/system/ko/soph_vo.ko
-insmod /mnt/system/ko/soph_mipi_tx.ko
+if [ -r /opt/auo620-test/auo620-test.sh ]; then
+	if ! insmod /mnt/system/ko/soph_mipi_tx.ko test_takeover=1 backlight_active=1; then
+		echo "AUO620 MIPI driver failed to load" >&2
+		exit 1
+	fi
+else
+	insmod /mnt/system/ko/soph_mipi_tx.ko
+fi
 insmod /mnt/system/ko/soph_rgn.ko
 
 #insmod /mnt/system/ko/soph_wdt.ko
