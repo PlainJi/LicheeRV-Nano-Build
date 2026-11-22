@@ -1,0 +1,13 @@
+[Unit]
+Description=LicheeRV Nano USB DNS forwarder
+Wants=systemd-resolved.service
+After=network.target systemd-resolved.service
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/dev/null --no-hosts --bind-dynamic --listen-address=192.168.2.100 --no-resolv --server=127.0.0.53
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -144,6 +144,20 @@ if [[ "$camera" == 1 ]]; then
         debugfs -R "stat /etc/init.d/$name" "$rootfs" 2>&1 | grep 'Mode:  0755'
     done
 fi
+# Apply the local timezone even when reusing an older base image.
+timezone=Asia/Shanghai
+printf '%s\n' "$timezone" > "$work/timezone"
+debugfs -R "dump /usr/share/zoneinfo/$timezone $work/zoneinfo-readback" "$rootfs"
+test -s "$work/zoneinfo-readback"
+debugfs -w -R 'rm /etc/localtime' "$rootfs"
+debugfs -w -R "symlink /etc/localtime ../usr/share/zoneinfo/$timezone" "$rootfs"
+debugfs -w -R 'rm /etc/timezone' "$rootfs"
+printf 'cd /etc\nwrite "%s" timezone\n' "$work/timezone" |
+    debugfs -w -f /dev/stdin "$rootfs"
+debugfs -R "dump /etc/timezone $work/timezone-readback" "$rootfs"
+cmp "$work/timezone" "$work/timezone-readback"
+debugfs -R 'stat /etc/localtime' "$rootfs" 2>&1 |
+    grep -F "Fast link dest: \"../usr/share/zoneinfo/$timezone\""
 if [[ -n "$ssh_keys" ]]; then
     debugfs -w -R 'mkdir /root/.ssh' "$rootfs"
     debugfs -w -R 'set_inode_field /root/.ssh mode 040700' "$rootfs"

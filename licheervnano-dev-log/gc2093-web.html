@@ -534,8 +534,8 @@ if ("requestVideoFrameCallback" in $("preview")) $("preview").requestVideoFrameC
 else $("latency").title = "此浏览器不支持显示帧时间测量";
 async function poll() {
   try {
-    await refresh();
-    if (latest.connected !== false) resumePreview();
+    const status = await refresh();
+    if (status.connected !== false) resumePreview();
   } catch (error) { $("fps").textContent = "--.--"; notice(error.message, true); }
   setTimeout(poll, 2000);
 }

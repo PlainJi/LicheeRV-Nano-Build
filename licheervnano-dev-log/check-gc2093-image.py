@@ -141,8 +141,8 @@ def main():
                                         "file_mode": "0600", "uid": 0, "gid": 0}
         print("SSH public keys, root ownership and 0700/0600 modes verified", flush=True)
 
-        assert dump("/etc/timezone").read_text().strip() == "Etc/UTC"
-        assert dump("/etc/localtime").read_bytes() == dump("/usr/share/zoneinfo/Etc/UTC").read_bytes()
+        assert dump("/etc/timezone").read_text().strip() == "Asia/Shanghai"
+        assert dump("/etc/localtime").read_bytes() == dump("/usr/share/zoneinfo/Asia/Shanghai").read_bytes()
         for name in ("gc2093-web.py",):
             compile(dump("/opt/gc2093-test/" + name).read_text(), name, "exec")
         for path in ("/opt/gc2093-test/gc2093-web-start", "/etc/init.d/S99gc2093-web"):

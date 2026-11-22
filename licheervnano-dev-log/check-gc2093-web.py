@@ -11,6 +11,7 @@ import queue
 import re
 import shutil
 import struct
+import sys
 import tempfile
 import threading
 import time
@@ -157,6 +158,40 @@ startPreview().then(() => {
     throw new Error("Superseded refresh must still supply the preview codec snapshot");
   }
 });
+"""
+        web.subprocess.run(["node", "-"], input=script, text=True, check=True, timeout=5)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed for polling startup race regression")
+    def test_poll_uses_its_status_snapshot_when_refresh_is_superseded(self):
+        self.muxer_patch.stop()
+        html = Path(__file__).with_name("gc2093-web.html").read_text()
+        refresh = "async function refresh()" + html.split("async function refresh()", 1)[1].split(
+            "async function files()", 1)[0]
+        poll = "async function poll()" + html.split("async function poll()", 1)[1].split(
+            "\nfor (const name of [...sliders", 1)[0]
+        script = """
+const assert = require("node:assert/strict");
+let latest = null, refreshSequence = 0, resumed = 0;
+const requests = [], messages = [];
+const api = () => new Promise(resolve => requests.push(resolve));
+const $ = () => ({textContent: ""});
+const notice = message => messages.push(message);
+const resumePreview = () => { resumed++; };
+const setTimeout = () => {};
+""" + refresh + poll + """
+(async () => {
+  for (const connected of [true, false]) {
+    const first = requests.length, previous = resumed;
+    const polling = poll();
+    refresh();
+    assert.equal(requests.length, first + 2);
+    requests[first]({connected});
+    await polling;
+    assert.equal(latest, null);
+    assert.deepEqual(messages, []);
+    assert.equal(resumed, previous + (connected ? 1 : 0));
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
 """
         web.subprocess.run(["node", "-"], input=script, text=True, check=True, timeout=5)
 
@@ -793,6 +828,45 @@ const api = async () => status;
                 self.assertEqual(camera.status()["error"], str(error))
                 if missing != "ffmpeg":
                     muxer.terminate.assert_called_once()
+
+    @unittest.skipUnless(shutil.which("mkfs.ext4") and shutil.which("debugfs") and
+                         Path("/usr/share/zoneinfo/Asia/Shanghai").is_file(),
+                         "ext4 tools and zoneinfo are needed for timezone packaging regression")
+    def test_image_packager_changes_utc_base_to_utc_plus_eight(self):
+        self.muxer_patch.stop()
+        source = Path(__file__).with_name("package-auo620-test.sh").read_text()
+        snippet = "timezone=Asia/Shanghai\n" + source.split("\ntimezone=Asia/Shanghai\n", 1)[1].split(
+            '\nif [[ -n "$ssh_keys" ]]; then', 1)[0]
+        tree = self.output / "tree"
+        (tree / "etc").mkdir(parents=True)
+        for zone in ("Asia/Shanghai", "Etc/UTC"):
+            destination = tree / "usr/share/zoneinfo" / zone
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile("/usr/share/zoneinfo/" + zone, destination)
+        (tree / "etc/timezone").write_text("Etc/UTC\n")
+        (tree / "etc/localtime").symlink_to("../usr/share/zoneinfo/Etc/UTC")
+        rootfs = self.output / "rootfs.ext4"
+        with rootfs.open("wb") as handle:
+            handle.truncate(8 * 1024 * 1024)
+        web.subprocess.run(["mkfs.ext4", "-q", "-F", "-d", str(tree), str(rootfs)],
+                           check=True, capture_output=True, timeout=5)
+        prefix = f'rootfs="{rootfs}"\nwork="{self.output}"\n'
+        web.subprocess.run(["bash", "-c", "set -euo pipefail\n" + prefix + snippet],
+                           check=True, capture_output=True, text=True, timeout=10)
+        self.assertEqual((self.output / "timezone-readback").read_text(), "Asia/Shanghai\n")
+        info = web.subprocess.check_output(
+            ["debugfs", "-R", "stat /etc/localtime", str(rootfs)], text=True)
+        target = re.search(r'Fast link dest: "(.*?)"', info).group(1)
+        resolved = os.path.normpath("/etc/" + target)
+        localtime = self.output / "localtime-readback"
+        web.subprocess.run(["debugfs", "-R", f"dump {resolved} {localtime}", str(rootfs)],
+                           check=True, capture_output=True, timeout=5)
+        hour = web.subprocess.check_output(
+            [sys.executable, "-c", "import time; time.tzset(); print(time.localtime(0).tm_hour)"],
+            env=dict(os.environ, TZ=":" + str(localtime)), text=True)
+        self.assertEqual(hour.strip(), "8")
+        web.subprocess.run(["e2fsck", "-fn", str(rootfs)], check=True,
+                           capture_output=True, timeout=5)
 
     @unittest.skipUnless(shutil.which("mkfs.ext4") and shutil.which("debugfs"),
                          "ext4 tools are needed for SSH image injection regression")
