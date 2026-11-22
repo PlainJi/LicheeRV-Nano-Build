@@ -5,9 +5,10 @@ ifeq ($(PARAM_FILE), )
 endif
 include ../sample.mk
 
+PANEL_INC = ../../component/panel/$(shell echo $(CHIP_ARCH) | tr A-Z a-z)
 SDIR = $(PWD)
 SRCS = $(wildcard $(SDIR)/*.c) $(wildcard $(SDIR)/src/*.c)
-INCS = -I$(MW_INC) -I$(ISP_INC) -I../common/ -I$(KERNEL_INC) -I./inc
+INCS = -I$(MW_INC) -I$(ISP_INC) -I../common/ -I$(KERNEL_INC) -I./inc -I$(PANEL_INC)
 OBJS = $(SRCS:.c=.o)
 ifeq ($(GC2093_PHOTO), 1)
 OBJS += $(SDIR)/gc2093_sensor_dispatch.o
