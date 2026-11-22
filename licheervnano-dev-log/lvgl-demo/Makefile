@@ -25,10 +25,10 @@ OBJECTS := $(patsubst $(LVGL_DIR)/%.c,$(OUT)/%.o,$(SOURCES))
 .PHONY: all
 all: $(OUT)/lvgl-demo
 
-$(OUT)/lvgl-demo: $(OUT)/main.o $(OUT)/liblvgl.a
+$(OUT)/lvgl-demo: $(OUT)/main.o $(OUT)/lv_port_tick.o $(OUT)/liblvgl.a
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-$(OUT)/main.o: main.c lv_conf.h
+$(OUT)/main.o $(OUT)/lv_port_tick.o: $(OUT)/%.o: %.c lv_conf.h
 	mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Werror -MMD -MP -c $< -o $@
 
@@ -39,4 +39,4 @@ $(OUT)/%.o: $(LVGL_DIR)/%.c lv_conf.h
 $(OUT)/liblvgl.a: $(OBJECTS)
 	$(AR) rcs $@ $^
 
--include $(OBJECTS:.o=.d) $(OUT)/main.d
+-include $(OBJECTS:.o=.d) $(OUT)/main.d $(OUT)/lv_port_tick.d

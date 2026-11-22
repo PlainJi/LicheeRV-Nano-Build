@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include "lvgl.h"
 #include "demos/benchmark/lv_demo_benchmark.h"
+#include "lv_port_tick.h"
 
 #ifndef LVGL_HEADLESS_BUILD
 #include <fcntl.h>
@@ -33,16 +34,6 @@ static unsigned int frames;
 static bool headless;
 static uint32_t checksum;
 static bool benchmark_finished;
-
-static uint64_t milliseconds(void)
-{
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now)) {
-        perror("clock_gettime");
-        exit(EXIT_FAILURE);
-    }
-    return (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
-}
 
 static void stop_handler(int number)
 {
@@ -175,7 +166,7 @@ static int display_frame(void)
                 .enPixelFormat = PIXEL_FORMAT_RGB_888,
                 .enVideoFormat = VIDEO_FORMAT_LINEAR, .enCompressMode = COMPRESS_MODE_NONE,
                 .u32Stride = {STRIDE, 0, 0}, .u32Length = {FRAME_BYTES, 0, 0},
-                .u64PhyAddr = {address, 0, 0}, .u64PTS = milliseconds() * 1000
+                .u64PhyAddr = {address, 0, 0}, .u64PTS = lv_port_tick_ms() * 1000
             }
         };
         result = SDK(CVI_VO_SendFrame(0, 0, &frame, 1000));
@@ -333,13 +324,11 @@ int main(int argc, char **argv)
     printf("Official LVGL benchmark: %s; Ctrl-C to stop\n",
            headless ? "headless rendering" : "AUO620 VO output");
     fflush(stdout);
-    uint64_t start = milliseconds(), previous = start;
+    uint64_t start = lv_port_tick_ms();
     while (!stopping && !failed) {
-        uint64_t now = milliseconds();
+        uint64_t now = lv_port_tick_ms();
         if (seconds && now - start >= (uint64_t)seconds * 1000)
             break;
-        lv_tick_inc((uint32_t)(now - previous));
-        previous = now;
         lv_timer_handler();
         struct timespec wait = { .tv_nsec = 5000000 };
         if (nanosleep(&wait, NULL) && errno != EINTR) {

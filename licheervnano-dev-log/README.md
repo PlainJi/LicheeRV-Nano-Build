@@ -173,6 +173,11 @@ VO 层以清除遮罩，结束后关闭该层，失败清理也保留。
 适配源码完整保存在 `licheervnano-dev-log/lvgl-demo/main.c`，配置与构建入口为
 同目录的 `lv_conf.h`、`Makefile`；背光共用
 `middleware/v2/component/panel/sg200x/auo620_backlight.h`。
+计时适配为同目录的 `lv_port_tick.c/.h`：`LV_TICK_CUSTOM` 直接读取
+`CLOCK_MONOTONIC`，在渲染和同步送帧期间也持续前进，不再在主循环手动加 tick。
+此前 9000/10000/11000 和综合 8869 FPS 是旧适配把耗时测成 0 ms 后的假值，
+不能作为性能结果。回归增加了真实延迟 flush 内部耗时检测；
+模拟时钟的整套场景测试仅验证场景/资源/结果表，不用于性能评分。
 官方 benchmark 和资源直接编译自固定版本的上游缓存，未修改其场景代码。
 SDK 构建容器内执行
 `bash licheervnano-dev-log/build-lvgl-demo.sh`，产物位于
@@ -183,8 +188,11 @@ GC2093 相机/Web demo 和官方 LVGL benchmark；后者位于 `/opt/lvgl-demo/`
 不加入自启。仅在明确需要精简包时用 `GC2093_CAMERA_TEST=0` 或 `LVGL_DEMO=0`。
 板端 33 个持久脚本、相机/屏幕程序、模块及网络配置已与 SDK 精确核对一致。
 新官方界面完成全部场景与结果表的主机渲染回归，实屏和新镜像启动留给用户验收。
-新镜像为 `install/soc_sg2002_licheervnano_sd/images/2026-11-22-auo620-gc2093-lvgl-benchmark.img`，
+修正计时后的新镜像为
+`install/soc_sg2002_licheervnano_sd/images/2026-11-22-auo620-gc2093-lvgl-benchmark-tickfix.img`，
 默认加载相机/屏幕驱动，屏幕和 LVGL 仍由用户手动执行；此次不刷卡。
+旧 `2026-11-22-auo620-gc2093-lvgl-benchmark.img` 虽可启动，但其中性能计时错误，
+应使用新的 `tickfix.img`。
 该镜像已完成 35 个文件回读匹配、30 个运行依赖核验、原始 FIT/FIP、
 ext4 和分区审计；SHA256 及验证范围见
 [镜像验收记录](auo620-gc2093-image-validation.log)，旁边提供 `.img.sha256`。

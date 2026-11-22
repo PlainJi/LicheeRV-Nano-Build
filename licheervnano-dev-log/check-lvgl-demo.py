@@ -68,6 +68,7 @@ int main(void) {
             source.write_text(harness)
             subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-DLV_CONF_INCLUDE_SIMPLE",
                             "-I" + str(self.directory), "-I" + str(self.lvgl), str(source),
+                            str(self.directory / "lv_port_tick.c"),
                             str(self.output / "liblvgl.a"), "-lm", "-lpthread", "-o", str(executable)],
                            check=True, capture_output=True, timeout=15)
             subprocess.run([str(executable)], check=True, timeout=5)
@@ -79,6 +80,8 @@ int main(void) {
 #include "main.c"
 #undef main
 #include <assert.h>
+static uint64_t simulated_time;
+uint64_t lv_port_tick_ms(void) { return simulated_time; }
 int main(void) {
     lv_init();
     lv_disp_draw_buf_t buffer;
@@ -93,7 +96,7 @@ int main(void) {
     lv_demo_benchmark_set_finished_cb(benchmark_completed);
     lv_demo_benchmark();
     for (int i = 0; i < 2000 && !benchmark_finished; i++) {
-        lv_tick_inc(100);
+        simulated_time += 100;
         lv_timer_handler();
     }
     assert(benchmark_finished && frames > 50);
@@ -116,6 +119,50 @@ int main(void) {
             self.assertIn("Official benchmark completed", result.stdout)
             self.assertNotIn("[Warn]", result.stdout + result.stderr)
             self.assertNotIn("[Error]", result.stdout + result.stderr)
+
+    def test_refresh_monitor_measures_time_spent_inside_flush(self):
+        harness = """
+#define _POSIX_C_SOURCE 200809L
+#include "lvgl.h"
+#include <assert.h>
+#include <time.h>
+static lv_color_t pixels[64 * 64];
+static uint32_t measured;
+static void delayed_flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *colors) {
+    struct timespec wait = {.tv_nsec = 25000000};
+    assert(nanosleep(&wait, NULL) == 0);
+    lv_disp_flush_ready(driver);
+}
+static void monitor(lv_disp_drv_t *driver, uint32_t elapsed, uint32_t count) {
+    measured = elapsed;
+}
+int main(void) {
+    lv_init();
+    lv_disp_draw_buf_t buffer;
+    lv_disp_drv_t driver;
+    lv_disp_draw_buf_init(&buffer, pixels, NULL, 64 * 64);
+    lv_disp_drv_init(&driver);
+    driver.hor_res = driver.ver_res = 64;
+    driver.draw_buf = &buffer;
+    driver.flush_cb = delayed_flush;
+    driver.monitor_cb = monitor;
+    lv_disp_t *display = lv_disp_drv_register(&driver);
+    assert(display);
+    lv_refr_now(display);
+    assert(measured >= 20);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "test.c"
+            executable = Path(temporary) / "test"
+            source.write_text(harness)
+            subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
+                            "-DLV_CONF_INCLUDE_SIMPLE", "-I" + str(self.directory),
+                            "-I" + str(self.lvgl), str(source), str(self.directory / "lv_port_tick.c"),
+                            str(self.output / "liblvgl.a"), "-lm", "-lpthread", "-o", str(executable)],
+                           check=True, capture_output=True, timeout=15)
+            subprocess.run([str(executable)], check=True, timeout=5)
 
     @unittest.skipUnless(shutil.which("mkfs.ext4") and shutil.which("debugfs"),
                          "ext4 tools are required for optional demo image injection")

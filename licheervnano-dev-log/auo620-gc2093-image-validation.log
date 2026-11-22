@@ -119,3 +119,21 @@ Official benchmark combined image, 2026-11-22:
   Partition geometry, ext4, UTC+8, SSH key permissions and default apps passed.
   No SD write, reboot or official-benchmark optical validation in this task.
   New image boot, screen and camera acceptance are for the user after flashing.
+
+Benchmark timing correction:
+  The previous image's benchmark FPS values are invalid: lv_tick_inc ran only
+  outside lv_timer_handler, so each refresh measured zero elapsed milliseconds.
+  Upstream's zero-time fallback produced 9000/10000/11000 and weighted 8869 FPS.
+  lv_port_tick.c/.h now supply CLOCK_MONOTONIC directly through LV_TICK_CUSTOM;
+  the timer advances during rendering and synchronous display flush.
+  5 LVGL regressions passed, including real elapsed time inside a delayed flush.
+  The accelerated full-scene test verifies resources/report generation only.
+  Board short test: 97 submitted frames in 10 seconds, clean exit.
+  Corrected full board run: Weighted FPS 8, scene results 4..12 FPS,
+  opacity speed 100%, 852 submitted frames; result CSV collected.
+  Camera remained online at 29.991475 FPS with gaps 0 and no recording.
+  Display exited cleanly, backlight 0; no camera restart or parameter changes.
+  Corrected image: 2026-11-22-auo620-gc2093-lvgl-benchmark-tickfix.img
+  SHA256: fead4b49ea0d81a429a713325efbee92c95dbc4a208b088fb60dd380db3e5c3c
+  Only the LVGL executable was replaced; MBR/FAT/FIT/FIP and other applications
+  are preserved. ext4 and executable readback passed; no SD write or reboot.
