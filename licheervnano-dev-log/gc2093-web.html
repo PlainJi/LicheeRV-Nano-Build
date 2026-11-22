@@ -344,22 +344,71 @@ $("fullscreen").onclick = () => action(async () => {
 document.addEventListener("fullscreenchange", () => {
   $("fullscreen").textContent = document.fullscreenElement ? "退出全屏" : "全屏预览";
 });
+let previewRetry = null;
+function stopPreview() {
+  ++generation;
+  clearTimeout(previewRetry);
+  previewRetry = null;
+  if (previewController) previewController.abort();
+  previewController = null;
+  const video = $("preview");
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  if (objectURL) URL.revokeObjectURL(objectURL);
+  objectURL = null;
+}
+function retryPreview() {
+  clearTimeout(previewRetry);
+  previewRetry = setTimeout(() => {
+    previewRetry = null;
+    if (!document.hidden) startPreview();
+  }, 2000);
+}
+function previewEvent(target, event, signal) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      target.removeEventListener(event, done);
+      target.removeEventListener("error", failed);
+      signal.removeEventListener("abort", aborted);
+    };
+    const done = () => { cleanup(); resolve(); };
+    const failed = () => { cleanup(); reject(new Error("预览解码失败")); };
+    const aborted = () => { cleanup(); reject(new DOMException("预览已暂停", "AbortError")); };
+    if (signal.aborted) { aborted(); return; }
+    target.addEventListener(event, done, {once: true});
+    target.addEventListener("error", failed, {once: true});
+    signal.addEventListener("abort", aborted, {once: true});
+  });
+}
+function resumePreview() {
+  if (!document.hidden && (!previewController || previewController.signal.aborted)) startPreview();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopPreview();
+  else resumePreview();
+});
+window.addEventListener("pagehide", stopPreview);
+window.addEventListener("pageshow", resumePreview);
+window.addEventListener("focus", resumePreview);
 async function startPreview() {
+  stopPreview();
+  if (document.hidden) return;
   if (typeof MediaSource === "undefined") {
     notice("浏览器不支持 MediaSource 预览，请使用较新的 Chrome / Edge。", true);
     return;
   }
-  const current = ++generation;
-  if (previewController) previewController.abort();
-  if (objectURL) URL.revokeObjectURL(objectURL);
+  const current = generation;
   const controller = new AbortController(); previewController = controller;
   const video = $("preview"), media = new MediaSource();
-  const opened = new Promise(resolve => media.addEventListener("sourceopen", resolve, {once: true}));
-  objectURL = URL.createObjectURL(media); video.src = objectURL;
+  let playPending = false;
   try {
     const status = latest || await refresh();
+    if (current !== generation || controller.signal.aborted) return;
     const mime = `video/mp4; codecs="${status.codec}"`;
     if (!MediaSource.isTypeSupported(mime)) throw new Error("浏览器不支持此 H.264 预览，请使用较新的 Chrome / Edge / Firefox");
+    const opened = previewEvent(media, "sourceopen", controller.signal);
+    objectURL = URL.createObjectURL(media); video.src = objectURL;
     await opened;
     if (current !== generation) return;
     const buffer = media.addSourceBuffer(mime);
@@ -367,15 +416,10 @@ async function startPreview() {
     const response = await fetch("/preview.mp4", {signal: controller.signal});
     if (!response.ok) throw new Error(`预览连接失败：HTTP ${response.status}`);
     const reader = response.body.getReader();
-    const wait = () => new Promise((resolve, reject) => {
-      const cleanup = () => { buffer.removeEventListener("updateend", done); buffer.removeEventListener("error", failed); };
-      const done = () => { cleanup(); resolve(); };
-      const failed = () => { cleanup(); reject(new Error("预览解码失败")); };
-      buffer.addEventListener("updateend", done, {once: true});
-      buffer.addEventListener("error", failed, {once: true});
-    });
+    const wait = () => previewEvent(buffer, "updateend", controller.signal);
     while (current === generation) {
       const {value, done} = await reader.read();
+      if (current !== generation || controller.signal.aborted) return;
       if (done) throw new Error("预览已断开");
       const updated = wait(); buffer.appendBuffer(value); await updated;
       if (video.buffered.length) {
@@ -383,7 +427,21 @@ async function startPreview() {
         const start = video.buffered.start(0), lag = end - video.currentTime;
         if (video.currentTime < start || lag > 0.20) video.currentTime = Math.max(start, end - 0.07);
         video.playbackRate = lag > 0.12 && lag <= 0.20 ? 1.05 : 1;
-        if (video.paused) await video.play();
+        // Continue feeding frames while Chrome waits for playback to start.
+        if (video.paused && !playPending) {
+          playPending = true;
+          video.play().catch(error => {
+            if (current === generation && !controller.signal.aborted) {
+              stopPreview();
+              if (error.name === "AbortError") {
+                notice("浏览器已暂停后台预览，返回页面后自动恢复", false, "preview");
+                if (!document.hidden && document.hasFocus()) retryPreview();
+              } else {
+                notice(`预览无法播放：${error.message}，点击画面重试`, true, "preview");
+              }
+            }
+          }).finally(() => { playPending = false; });
+        }
         if (video.currentTime > 8 && !buffer.updating) {
           const removed = wait(); buffer.remove(0, video.currentTime - 5); await removed;
         }
@@ -391,11 +449,15 @@ async function startPreview() {
     }
   } catch (error) {
     if (current === generation && error.name !== "AbortError") {
-      notice(`预览：${error.message}，2 秒后重连`, true);
-      setTimeout(() => { if (current === generation) startPreview(); }, 2000);
+      notice(`预览：${error.message}，2 秒后重连`, true, "preview");
+      retryPreview();
     }
   } finally { controller.abort(); }
 }
+$("preview").addEventListener("click", resumePreview);
+$("preview").addEventListener("playing", () => {
+  if (noticeKind === "preview") notice("");
+});
 async function syncPreviewClock() {
   const started = performance.now();
   try {

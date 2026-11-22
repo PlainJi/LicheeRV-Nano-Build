@@ -334,7 +334,54 @@ start; the browser exchanges it for an HttpOnly/SameSite cookie and redirects
 to `/`. The page supports H.264 live preview, automatic/manual exposure,
 three gains, sharpen/presharpen/YNR, reset, start/stop recording, JPEG capture,
 status and media downloads. Stop the foreground service with Ctrl-C, or send
-SIGTERM to its printed PID. There is no boot-time autostart.
+SIGTERM to its printed PID. This direct entry retains token authentication.
+Camera test packages now also contain an opt-in installation of the board's
+boot-time entry, described below.
+
+### Board changes integrated into the SDK (2026-11-22)
+
+The latest non-media files from the verified board-difference backup were
+integrated without replacing this newer validation record with the board's
+older README. Native camera/driver binaries and the sensor INI were identical
+to local build inputs. NTP configuration, startup and UTC timezone were also
+identical, so no duplicate time configuration was added. The two captured
+`udhcpd.usb*.conf` files are runtime outputs, not authoritative source files;
+the existing `S30gadget_nic` remains responsible for generating them.
+
+`S31rndis_internet` retains gateway `192.168.2.100` and now uses that host as
+DNS, matching the board. This requires a DNS service on the host; the SDK does
+not configure host DNS forwarding or NAT.
+
+`gc2093-web-start` waits up to 60 seconds for NCM `usb1 / 10.253.38.1`,
+then starts the Python service on that address at port 8080, allowing forwarded
+Host `10.20.60.73:8080`. It explicitly passes `--no-auth`, preserving the user's
+trusted-network setup. Direct Python startup remains authenticated unless
+that switch is supplied. Unknown Host headers, foreign origins and missing
+control headers are still rejected, including in the no-auth mode.
+No-auth is not suitable for untrusted networks.
+
+The executable `S99gc2093-web` provides start/stop/restart/status, readiness
+checks and graceful shutdown. It skips images without an installed runner.
+The camera packaging path installs the runner with execute permission, the
+init script and updated DNS/module loader, with injected-file readback checks.
+Both module-loading paths only apply external-clock/reset-skip flags when
+`/etc/gc2093-photo.ini` is present; unrelated sensor images keep their original
+behavior. Boot-time pinmux still has to protect GC2093 RESET.
+
+The browser now tears down MSE/event waits when hidden or leaving the page,
+then resumes on visibility, focus, pageshow or a preview click. It does not
+await an unresolved Chrome `play()` promise while feeding more fragments.
+Intentional background cancellation does not report a capture failure.
+Preview FFmpeg uses `skip_trailer` to avoid growing an end index for a stream
+that is never intended to be seekable or finalized as a recording. Ordinary
+saved MP4 finalization is unchanged.
+
+All 26 host Web regressions pass, including pending-play frame feeding,
+background cancellation/resume, authenticated/no-auth forwarded Host and
+Origin checks, missing-runner skip and visible startup failure. JavaScript,
+shell and packaging-script syntax checks pass. This integration does not
+rebuild/flash a complete image or reconnect the intentionally disconnected
+camera; prior hardware measurements below are not a new board acceptance run.
 
 The Web process owns a single persistent hardware camera pipeline using
 `--gc2093-service CONFIG.ini`. The native process sends bounded, framed H.264

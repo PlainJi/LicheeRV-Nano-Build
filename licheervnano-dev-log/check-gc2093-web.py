@@ -133,7 +133,7 @@ class WebTests(unittest.TestCase):
         self.muxer_patch.stop()
         html = Path(__file__).with_name("gc2093-web.html").read_text()
         function = "async function startPreview()" + html.split("async function startPreview()", 1)[1].split(
-            'async function syncPreviewClock()', 1)[0]
+            '$("preview").addEventListener', 1)[0]
         script = """
 const messages = [];
 const video = {};
@@ -142,6 +142,9 @@ const notice = message => messages.push(message);
 const setTimeout = () => {};
 const URL = {createObjectURL: () => "blob:test", revokeObjectURL: () => {}};
 let latest = null, generation = 0, previewController = null, objectURL = null;
+const document = {hidden: false};
+const stopPreview = () => { ++generation; };
+const retryPreview = () => {};
 async function refresh() { return {codec: "avc1.640028"}; }
 class MediaSource {
   addEventListener(event, callback) { callback(); }
@@ -153,6 +156,73 @@ startPreview().then(() => {
     throw new Error("Superseded refresh must still supply the preview codec snapshot");
   }
 });
+"""
+        web.subprocess.run(["node", "-"], input=script, text=True, check=True, timeout=5)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed for preview lifecycle regression")
+    def test_preview_lifecycle_feeds_frames_while_play_is_pending(self):
+        self.muxer_patch.stop()
+        html = Path(__file__).with_name("gc2093-web.html").read_text()
+        functions = "let previewRetry" + html.split("let previewRetry", 1)[1].split(
+            "async function syncPreviewClock()", 1)[0]
+        script = """
+const assert = require("node:assert/strict");
+const document = new EventTarget(), window = new EventTarget();
+document.hidden = false; document.hasFocus = () => true;
+let latest = {codec: "avc1.640028"}, generation = 0, previewController = null, objectURL = null;
+let noticeKind = "operation", message = "", appended = 0, playCalls = 0, revoked = 0, reads = 0;
+const notice = (text, error, kind = "operation") => { message = text; noticeKind = kind; };
+const video = new EventTarget();
+video.paused = true; video.currentTime = 0; video.buffered = {length: 1, start: () => 0, end: () => .1};
+video.pause = () => { video.paused = true; };
+video.removeAttribute = () => {};
+video.load = () => {};
+video.play = () => { playCalls++; return new Promise(() => {}); };
+const $ = () => video;
+const URL = {createObjectURL: () => "blob:preview", revokeObjectURL: () => { revoked++; }};
+let media;
+class MediaSource extends EventTarget {
+  constructor() { super(); media = this; }
+  static isTypeSupported() { return true; }
+  addSourceBuffer() {
+    const buffer = new EventTarget();
+    buffer.appendBuffer = () => { appended++; queueMicrotask(() => buffer.dispatchEvent(new Event("updateend"))); };
+    return buffer;
+  }
+}
+Object.defineProperty(video, "src", {set: () => queueMicrotask(() => media.dispatchEvent(new Event("sourceopen")))});
+const fetch = async (path, options) => ({
+  ok: true, body: {getReader: () => ({read: () => {
+    if (reads++ < 2) return Promise.resolve({value: new Uint8Array([1]), done: false});
+    return new Promise((resolve, reject) =>
+      options.signal.addEventListener("abort", () => reject(new DOMException("abort", "AbortError")), {once: true}));
+  }})}
+});
+""" + functions + """
+(async () => {
+  const target = new EventTarget(), controller = new AbortController();
+  const wait = previewEvent(target, "updateend", controller.signal);
+  controller.abort();
+  await assert.rejects(wait, {name: "AbortError"});
+  const running = startPreview();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(appended, 2, "Pending play() must not block feeding more frames");
+  assert.equal(playCalls, 1, "Only one unresolved play() request");
+  document.hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  await running;
+  assert.equal(previewController, null);
+  assert.equal(objectURL, null);
+  assert.equal(revoked, 1);
+  assert.equal(message, "", "Intentional background abort must not surface a failure");
+  await startPreview();
+  assert.equal(appended, 2, "Hidden pages must not reopen streams");
+  document.hidden = false;
+  window.dispatchEvent(new Event("focus"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(previewController && !previewController.signal.aborted);
+  stopPreview();
+})().catch(error => { console.error(error); process.exitCode = 1; });
 """
         web.subprocess.run(["node", "-"], input=script, text=True, check=True, timeout=5)
 
@@ -571,6 +641,103 @@ const api = async () => status;
         self.assertEqual(self.camera.last_saved["name"], started["name"])
         self.camera.delete_files({"names": [started["name"]]})
         self.assertIsNone(self.camera.status()["last_saved"])
+
+    def test_forwarded_hosts_and_explicit_no_auth_keep_origin_checks(self):
+        for token in ("test-session-token", None):
+            with self.subTest(authenticated_mode=token is not None):
+                server = web.CameraHTTPServer(
+                    ("127.0.0.1", 0), self.camera, token, ["10.20.60.73:8080"])
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    def request(method, host, origin=None, cookie=False, control=True):
+                        headers = {"Host": host}
+                        if cookie:
+                            headers["Cookie"] = "camera_session=test-session-token"
+                        body = None
+                        if method == "POST":
+                            body = json.dumps({"command": "auto"})
+                            headers["Content-Type"] = "application/json"
+                            if control:
+                                headers["X-Camera-Control"] = "1"
+                            if origin:
+                                headers["Origin"] = origin
+                        connection = http.client.HTTPConnection(
+                            "127.0.0.1", server.server_port, timeout=3)
+                        connection.request(method, "/api/isp" if body else "/api/status", body, headers)
+                        response = connection.getresponse()
+                        response.read()
+                        connection.close()
+                        return response.status
+
+                    host = "10.20.60.73:8080"
+                    self.assertEqual(request("GET", host), 401 if token else 200)
+                    self.assertEqual(request("GET", host, cookie=True), 200)
+                    self.assertEqual(request("GET", "hostile.example", cookie=True), 403)
+                    self.assertEqual(request("POST", host, "http://" + host, cookie=True), 200)
+                    self.assertEqual(request("POST", host, "http://" + server.allowed_host,
+                                             cookie=True), 403)
+                    self.assertEqual(request("POST", host, "http://hostile.example",
+                                             cookie=True), 403)
+                    self.assertEqual(request("POST", host, "http://" + host,
+                                             cookie=True, control=False), 403)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join()
+
+    def test_init_start_skips_non_camera_images_and_reports_start_failure(self):
+        self.muxer_patch.stop()
+        source = Path(__file__).resolve().parents[1] / (
+            "buildroot/board/cvitek/SG200X/overlay/etc/init.d/S99gc2093-web")
+        start = "start() {" + source.read_text().split("start() {", 1)[1].split("stop() {", 1)[0]
+        runner = self.output / "runner"
+        log = self.output / "startup.log"
+        pidfile = self.output / "pid"
+        daemon_path = self.output / "start-stop-daemon"
+        for mode in ("absent", "ready", "failed"):
+            with self.subTest(mode=mode):
+                if pidfile.exists():
+                    pidfile.unlink()
+                if mode != "absent":
+                    runner.write_text("#!/bin/sh\n")
+                    runner.chmod(0o755)
+                daemon = (
+                    'touch "$PIDFILE"; printf "Camera Web ready: test\\n" > "$LOGFILE"'
+                    if mode == "ready" else ":")
+                daemon_path.write_text("#!/bin/sh\n" + daemon + "\n")
+                daemon_path.chmod(0o755)
+                script = (
+                    f"RUNNER='{runner}'\nexport LOGFILE='{log}'\nexport PIDFILE='{pidfile}'\n"
+                    f"PATH='{self.output}':$PATH\npid=123\n"
+                    "is_running() { [ -f \"$PIDFILE\" ]; }\n"
+                    "sleep() { :; }\n"
+                    + start + "\nstart\n")
+                result = web.subprocess.run(
+                    ["sh", "-c", script], text=True, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 1 if mode == "failed" else 0)
+                self.assertIn({"absent": "not installed", "ready": "started", "failed": "failed"}[mode],
+                              result.stdout + result.stderr)
+
+    def test_module_loader_preserves_other_sensor_clock_and_reset_behavior(self):
+        self.muxer_patch.stop()
+        source = Path(__file__).resolve().parents[1] / (
+            "buildroot/board/cvitek/SG200X/overlay/mnt/system/ko/loadsystemko.sh")
+        block = "if [ -r /etc/gc2093-photo.ini ]; then" + source.read_text().split(
+            "if [ -r /etc/gc2093-photo.ini ]; then", 1)[1].split("fi", 1)[0] + "fi"
+        config = self.output / "sensor.ini"
+        block = block.replace("/etc/gc2093-photo.ini", str(config))
+        for camera in (False, True):
+            with self.subTest(camera=camera):
+                if camera:
+                    config.write_text("[sensor]\n")
+                script = 'insmod() { printf "%s\\n" "$*"; }\n' + block
+                result = web.subprocess.run(
+                    ["sh", "-c", script], capture_output=True, text=True, check=True, timeout=5)
+                expected = "/mnt/system/ko/soph_mipi_rx.ko"
+                if camera:
+                    expected += " external_sensor_clock=1 skip_sensor_reset=1"
+                self.assertEqual(result.stdout.strip(), expected)
 
     def test_http_access_control_commands_and_downloads(self):
         server = web.CameraHTTPServer(("127.0.0.1", 0), self.camera, "test-session-token")

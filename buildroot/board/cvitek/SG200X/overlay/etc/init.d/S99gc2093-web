@@ -1,0 +1,80 @@
+#!/bin/sh
+set -eu
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+PIDFILE=/run/gc2093-web.pid
+LOGFILE=/run/gc2093-web.log
+RUNNER=/opt/gc2093-test/gc2093-web-start
+
+is_running() {
+    [ -r "$PIDFILE" ] || return 1
+    pid=$(cat "$PIDFILE")
+    case "$pid" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$pid" -gt 1 ] && kill -0 "$pid" 2>/dev/null || return 1
+    tr '\000' '\n' <"/proc/$pid/cmdline" |
+        grep -Eq '^/opt/gc2093-test/(gc2093-web\.py|gc2093-web-start)$'
+}
+
+start() {
+    if [ ! -x "$RUNNER" ]; then
+        echo "GC2093 Web not installed; skipping"
+        return 0
+    fi
+    if is_running; then
+        echo "GC2093 Web already running (PID $pid)"
+        return 0
+    fi
+    : >"$LOGFILE"
+    start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- "$RUNNER"
+    attempt=0
+    while [ "$attempt" -lt 90 ]; do
+        sleep 1
+        if ! is_running; then
+            echo "GC2093 Web failed to start; see $LOGFILE" >&2
+            return 1
+        fi
+        if grep -q '^Camera Web ready:' "$LOGFILE"; then
+            echo "GC2093 Web started (PID $pid); access URL in $LOGFILE"
+            return 0
+        fi
+        attempt=$((attempt + 1))
+    done
+    echo "GC2093 Web readiness timed out; see $LOGFILE" >&2
+    return 1
+}
+
+stop() {
+    if ! is_running; then
+        echo "GC2093 Web is not running"
+        return 0
+    fi
+    kill -TERM "$pid"
+    attempt=0
+    while is_running; do
+        if [ "$attempt" -ge 70 ]; then
+            echo "GC2093 Web did not stop gracefully; see $LOGFILE" >&2
+            return 1
+        fi
+        sleep 1
+        attempt=$((attempt + 1))
+    done
+    rm -f "$PIDFILE"
+    echo "GC2093 Web stopped"
+}
+
+case "${1:-}" in
+    start) start ;;
+    stop) stop ;;
+    restart) stop && start ;;
+    status)
+        if is_running; then
+            echo "GC2093 Web running (PID $pid); log: $LOGFILE"
+        else
+            echo "GC2093 Web is not running"
+            exit 1
+        fi
+        ;;
+    *) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 1 ;;
+esac

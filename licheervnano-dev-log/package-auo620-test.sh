@@ -76,23 +76,24 @@ if [[ "$camera" == 1 ]]; then
     cp "$sdk/licheervnano-dev-log/gc2093-ctl.sh" "$package_dir/gc2093-test/"
     cp "$sdk/licheervnano-dev-log/gc2093-web.py" "$package_dir/gc2093-test/"
     cp "$sdk/licheervnano-dev-log/gc2093-web.html" "$package_dir/gc2093-test/"
+    cp "$sdk/licheervnano-dev-log/gc2093-web-start" "$package_dir/gc2093-test/"
     cp "$sdk/licheervnano-dev-log/gc2093-raw-preview.py" "$package_dir/gc2093-test/"
     cp "$sdk/licheervnano-dev-log/gc2093-validation.md" "$package_dir/gc2093-test/README.md"
     debugfs -w -R 'mkdir /opt/gc2093-test' "$rootfs"
-    for name in gc2093-photo soph_mipi_rx.ko gc2093-photo.ini gc2093-photo.sh gc2093-video.sh gc2093-ctl.sh gc2093-web.py gc2093-web.html gc2093-raw-preview.py README.md; do
+    for name in gc2093-photo soph_mipi_rx.ko gc2093-photo.ini gc2093-photo.sh gc2093-video.sh gc2093-ctl.sh gc2093-web.py gc2093-web.html gc2093-web-start gc2093-raw-preview.py README.md; do
         debugfs -w -R "write $package_dir/gc2093-test/$name /opt/gc2093-test/$name" "$rootfs"
         debugfs -R "dump /opt/gc2093-test/$name $work/readback" "$rootfs"
         cmp "$package_dir/gc2093-test/$name" "$work/readback"
         rm "$work/readback"
     done
     debugfs -w -R 'set_inode_field /opt/gc2093-test/gc2093-photo mode 0100755' "$rootfs"
+    debugfs -w -R 'set_inode_field /opt/gc2093-test/gc2093-web-start mode 0100755' "$rootfs"
     debugfs -w -R 'rm /mnt/system/ko/soph_mipi_rx.ko' "$rootfs"
     debugfs -w -R "write $rx_module /mnt/system/ko/soph_mipi_rx.ko" "$rootfs"
     debugfs -R "dump /mnt/system/ko/soph_mipi_rx.ko $work/rx-readback" "$rootfs"
     cmp "$rx_module" "$work/rx-readback"
-    debugfs -R "dump /mnt/system/ko/loadsystemko.sh $work/loadsystemko.sh" "$rootfs"
-    grep -q '^insmod /mnt/system/ko/soph_mipi_rx.ko$' "$work/loadsystemko.sh"
-    sed -i 's@^insmod /mnt/system/ko/soph_mipi_rx.ko$@insmod /mnt/system/ko/soph_mipi_rx.ko external_sensor_clock=1 skip_sensor_reset=1@' "$work/loadsystemko.sh"
+    cp "$sdk/buildroot/board/cvitek/SG200X/overlay/mnt/system/ko/loadsystemko.sh" "$work/loadsystemko.sh"
+    sh -n "$work/loadsystemko.sh"
     debugfs -w -R 'rm /mnt/system/ko/loadsystemko.sh' "$rootfs"
     debugfs -w -R "write $work/loadsystemko.sh /mnt/system/ko/loadsystemko.sh" "$rootfs"
     debugfs -R "dump /mnt/system/ko/loadsystemko.sh $work/loadsystemko-readback" "$rootfs"
@@ -100,7 +101,7 @@ if [[ "$camera" == 1 ]]; then
     debugfs -w -R "write $sdk/licheervnano-dev-log/gc2093-photo.ini /etc/gc2093-photo.ini" "$rootfs"
     debugfs -R "dump /etc/gc2093-photo.ini $work/camera-config-readback" "$rootfs"
     cmp "$sdk/licheervnano-dev-log/gc2093-photo.ini" "$work/camera-config-readback"
-    for name in S00kmod S02config; do
+    for name in S00kmod S02config S31rndis_internet S99gc2093-web; do
         script="$sdk/buildroot/board/cvitek/SG200X/overlay/etc/init.d/$name"
         sh -n "$script"
         debugfs -w -R "rm /etc/init.d/$name" "$rootfs"

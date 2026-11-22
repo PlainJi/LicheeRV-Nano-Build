@@ -263,7 +263,7 @@ class Camera:
                 "-probesize", "32768", "-analyzeduration", "0",
                 "-framerate", "30", "-raw_packet_size", "256", "-f", "h264", "-i", "pipe:0",
                 "-map", "0:v:0", "-c:v", "copy", "-an",
-                "-movflags", "empty_moov+default_base_moof+frag_every_frame",
+                "-movflags", "empty_moov+default_base_moof+frag_every_frame+skip_trailer",
                 "-video_track_timescale", "90000",
                 "-flush_packets", "1", "-f", "mp4", "pipe:1",
             ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
@@ -745,11 +745,12 @@ class CameraHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address, camera, token):
+    def __init__(self, address, camera, token, allowed_hosts=()):
         self.camera, self.token = camera, token
         self.preview_slots = threading.BoundedSemaphore(2)
         super().__init__(address, Handler)
         self.allowed_host = f"{address[0]}:{self.server_port}"
+        self.allowed_hosts = {self.allowed_host, *allowed_hosts}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -782,9 +783,11 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, "application/json", json.dumps(value).encode())
 
     def _authorized(self):
-        if self.headers.get("Host") != self.server.allowed_host:
+        if self.headers.get("Host") not in self.server.allowed_hosts:
             self._json(403, {"error": "Unexpected Host"})
             return False
+        if self.server.token is None:
+            return True
         jar = cookies.SimpleCookie()
         try:
             jar.load(self.headers.get("Cookie", ""))
@@ -801,9 +804,9 @@ class Handler(BaseHTTPRequestHandler):
         self.response_started = False
         parsed = urlsplit(self.path)
         query = parse_qs(parsed.query)
-        if parsed.path == "/" and "token" in query:
+        if parsed.path == "/" and "token" in query and self.server.token is not None:
             supplied = query["token"][0]
-            if self.headers.get("Host") != self.server.allowed_host or not supplied.isascii() or not hmac.compare_digest(
+            if self.headers.get("Host") not in self.server.allowed_hosts or not supplied.isascii() or not hmac.compare_digest(
                 supplied, self.server.token
             ):
                 self._json(403, {"error": "Invalid access URL"})
@@ -843,8 +846,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._authorized():
             return
-        if (self.headers.get("Origin", "http://" + self.server.allowed_host) !=
-                "http://" + self.server.allowed_host or
+        expected_origin = "http://" + self.headers["Host"]
+        if (self.headers.get("Origin", expected_origin) != expected_origin or
                 self.headers.get("X-Camera-Control") != "1"):
             self._json(403, {"error": "Same-origin control header required"})
             return
@@ -963,6 +966,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bind", default="192.168.2.9")
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--allow-host", action="append", default=[], metavar="IP:PORT",
+                        help="Additional trusted IPv4 Host header for a TCP forwarder")
+    parser.add_argument("--no-auth", action="store_true",
+                        help="Skip login on a trusted private network; anyone with access can control the camera")
     parser.add_argument("--program", type=Path, default=Path(__file__).with_name("gc2093-photo"))
     parser.add_argument("--config", type=Path, default=Path(__file__).with_name("gc2093-photo.ini"))
     parser.add_argument("--output", type=Path, default=Path("/mnt/data/gc2093-web"))
@@ -970,6 +977,14 @@ def main():
     address = ipaddress.ip_address(args.bind)
     if os.geteuid() != 0 or address.version != 4 or address.is_unspecified or not 1 <= args.port <= 65535:
         parser.error("Run as root, bind an explicit local IPv4 address, and choose port 1..65535")
+    for host in args.allow_host:
+        try:
+            host_ip, host_port = host.split(":")
+            ipaddress.IPv4Address(host_ip)
+            if not host_port.isdecimal() or not 1 <= int(host_port) <= 65535:
+                raise ValueError("Invalid port")
+        except ValueError:
+            parser.error("--allow-host must be an explicit IPv4 address and port")
     if not shutil.which("ffmpeg"):
         parser.error("ffmpeg is required for copy-only preview remux")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -977,12 +992,15 @@ def main():
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, lambda *_: stop.set())
     camera = Camera(args.program, args.config, args.output)
-    token = secrets.token_urlsafe(24)
-    server = CameraHTTPServer((args.bind, args.port), camera, token)
+    token = None if args.no_auth else secrets.token_urlsafe(24)
+    server = CameraHTTPServer((args.bind, args.port), camera, token, args.allow_host)
     server.timeout = 0.5
     try:
         camera.start()
-        print(f"Camera Web ready: http://{args.bind}:{args.port}/?token={token}", flush=True)
+        access_query = "" if token is None else f"?token={token}"
+        print(f"Camera Web ready: http://{args.bind}:{args.port}/{access_query}", flush=True)
+        if token is None:
+            LOG.warning("Login disabled: anyone with network access can view and control the camera")
         print(f"PID: {os.getpid()}. Trusted local link only; no TLS. "
               "Ctrl-C stops the service and finalizes recording.", flush=True)
         while not stop.is_set():
