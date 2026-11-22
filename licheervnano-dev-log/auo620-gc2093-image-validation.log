@@ -137,3 +137,39 @@ Benchmark timing correction:
   SHA256: fead4b49ea0d81a429a713325efbee92c95dbc4a208b088fb60dd380db3e5c3c
   Only the LVGL executable was replaced; MBR/FAT/FIT/FIP and other applications
   are preserved. ext4 and executable readback passed; no SD write or reboot.
+
+Final combined image with standalone VB lifecycle fix, 2026-11-22:
+  2026-11-22-auo620-gc2093-lvgl-final.img
+  Size: 1694499328 bytes.
+  SHA256: a4617fbf7f786d3ece60ae96e2f47d9db83ab7eb7fe52f126e02e9b8e2496ff0
+  LVGL now owns a paired CVI_VB_Init/Exit reference. Stopping the camera no
+  longer leaves LVGL unable to create its private display pool. Global VB
+  configuration is not changed; other processes retain their own references.
+  LVGL executable:
+    6b8564766b89df51cb3da7a4ef1f00ef012116c51302feb2333521ebb3604331
+  Incrementally rebuilt from tickfix.img with the new static RISC-V executable.
+  Exact boot-area preservation, rootfs image readback, executable readback
+  and e2fsck -fn before/after replacement passed. No boot format change.
+  6 LVGL regressions, 4 native driver tests and 3 startup tests passed.
+  New VB regression covers standalone/shared references, initialization failure
+  and pool creation failure cleanup.
+  Board/SDK comparison: 35 payload and 30 runtime files matched exactly.
+  Standalone full official benchmark: Weighted FPS 19, opacity speed 100%,
+  1675 submitted frames; results completed before the 130-second clean exit.
+  Camera-parallel full benchmark: Weighted FPS 8, opacity speed 87%,
+  767 submitted frames; results completed before the 130-second clean exit.
+  Bars immediately after LVGL passed for 5 seconds standalone and 3 seconds
+  with the camera active. Backlight readback 0 and display lock released.
+  This run checks command completion and cleanup, not new optical acceptance.
+  Simultaneous recording and hardware JPEG:
+    MP4: 143 frames, 29.991474 FPS, no warning; complete decode passed.
+    JPEG: 0.192815 seconds total, 0.088989 seconds capture; decode passed.
+  Camera after media decoding: online, 6687 frames, 29.991533 FPS, gaps 0.
+  Test media deleted through the API, temporary board helper removed.
+  external_sensor_clock=Y and skip_sensor_reset=Y unchanged.
+  Camera restored to its original stopped state; no display helper left active.
+  Full image audit report:
+    install/soc_sg2002_licheervnano_sd/development/lvgl-final-image-audit.json
+  Final image preserves driver and camera-service autostart; screen tests and
+  LVGL remain manual. No SD flashing, reboot or new-image cold-boot acceptance.
+  The user must verify final-image startup after independently flashing it.

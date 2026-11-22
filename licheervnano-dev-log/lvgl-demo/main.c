@@ -44,7 +44,7 @@ static void stop_handler(int number)
 #ifndef LVGL_HEADLESS_BUILD
 static VB_POOL pool = VB_INVALID_POOLID;
 static int panel_fd = -1, lock_fd = -1;
-static bool sys_ready, panel_owned, vo_ready, layer_ready, channel_ready;
+static bool sys_ready, vb_ready, panel_owned, vo_ready, layer_ready, channel_ready;
 
 static int sdk_result(int result, const char *operation)
 {
@@ -62,6 +62,24 @@ static int backlight(int value)
     return auo620_set_backlight(value);
 }
 
+static int display_pool_start(void)
+{
+    /* VB initialization is reference-counted across SDK processes. */
+    if (SDK(CVI_VB_Init()))
+        return -1;
+    vb_ready = true;
+    VB_POOL_CONFIG_S config = {
+        .u32BlkSize = FRAME_BYTES, .u32BlkCnt = 4,
+        .enRemapMode = VB_REMAP_MODE_NONE, .acName = "lvgl-display"
+    };
+    pool = CVI_VB_CreatePool(&config);
+    if (pool == VB_INVALID_POOLID) {
+        fprintf(stderr, "Cannot create private LVGL display pool\n");
+        return -1;
+    }
+    return 0;
+}
+
 static int display_start(void)
 {
     lock_fd = open("/run/auo620-display.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0600);
@@ -73,6 +91,8 @@ static int display_start(void)
     if (SDK(CVI_SYS_Init()))
         return -1;
     sys_ready = true;
+    if (display_pool_start())
+        return -1;
     VO_PUB_ATTR_S current;
     if (SDK(CVI_VO_GetPubAttr(0, &current)))
         return -1;
@@ -114,15 +134,6 @@ static int display_start(void)
             perror("panel delay");
             return -1;
         }
-    }
-    VB_POOL_CONFIG_S config = {
-        .u32BlkSize = FRAME_BYTES, .u32BlkCnt = 4,
-        .enRemapMode = VB_REMAP_MODE_NONE, .acName = "lvgl-display"
-    };
-    pool = CVI_VB_CreatePool(&config);
-    if (pool == VB_INVALID_POOLID) {
-        fprintf(stderr, "Cannot create private LVGL display pool\n");
-        return -1;
     }
     fprintf(stderr, "AUO620: enabling RGB888 output\n");
     if (SDK(CVI_VO_Enable(0)))
@@ -211,6 +222,8 @@ static int display_stop(void)
     if (pool != VB_INVALID_POOLID && SDK(CVI_VB_DestroyPool(pool)))
         result = -1;
     if (sys_ready && SDK(CVI_SYS_Exit()))
+        result = -1;
+    if (vb_ready && SDK(CVI_VB_Exit()))
         result = -1;
     if (panel_fd >= 0)
         close(panel_fd);

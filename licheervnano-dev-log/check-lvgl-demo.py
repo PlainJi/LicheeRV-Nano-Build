@@ -164,6 +164,99 @@ int main(void) {
                            check=True, capture_output=True, timeout=15)
             subprocess.run([str(executable)], check=True, timeout=5)
 
+    def test_display_pool_owns_vb_reference_and_cleans_up_failures(self):
+        source = (self.directory / "main.c").read_text()
+        start = source.split("static int display_pool_start(void)", 1)[1].split(
+            "\nstatic int display_start(void)", 1)[0]
+        stop = source.split("static int display_stop(void)", 1)[1].split("\n#endif", 1)[0]
+        harness = """
+#include <assert.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <time.h>
+#include <unistd.h>
+#define CVI_SUCCESS 0
+#define VB_INVALID_POOLID (-1)
+#define VB_REMAP_MODE_NONE 0
+#define FRAME_BYTES 2785280
+typedef unsigned char CVI_U8;
+typedef struct {
+    unsigned int u32BlkSize, u32BlkCnt;
+    int enRemapMode;
+    char acName[32];
+} VB_POOL_CONFIG_S;
+struct cmd_info_s { int devno, data_type, cmd_size; void *cmd; };
+static int pool = VB_INVALID_POOLID, panel_fd = -1, lock_fd = -1;
+static bool sys_ready, vb_ready, panel_owned, vo_ready, layer_ready, channel_ready;
+static int references, init_error, pool_error, destroyed;
+static int CVI_VB_Init(void) {
+    if (init_error) return -1;
+    references++;
+    return 0;
+}
+static int CVI_VB_CreatePool(VB_POOL_CONFIG_S *config) {
+    assert(references > 0);
+    assert(config->u32BlkSize == FRAME_BYTES && config->u32BlkCnt == 4);
+    return pool_error ? VB_INVALID_POOLID : 7;
+}
+static int CVI_VB_DestroyPool(int id) {
+    assert(id == 7 && references > 0);
+    destroyed++;
+    return 0;
+}
+static int CVI_VB_Exit(void) { assert(references > 0); references--; return 0; }
+static int CVI_SYS_Exit(void) { return 0; }
+static int backlight(int value) { return value; }
+static int CVI_VO_DisableChn(int dev, int chn) { return dev + chn; }
+static int CVI_VO_DisableVideoLayer(int layer) { return layer; }
+static int CVI_VO_Disable(int dev) { return dev; }
+static int mipi_tx_send_cmd(int fd, struct cmd_info_s *command) {
+    (void)command; return fd;
+}
+static int mipi_tx_disable(int fd) { return fd; }
+#define SDK(call) (call)
+"""
+        harness += "\nstatic int display_pool_start(void)" + start
+        harness += "\nstatic int display_stop(void)" + stop
+        harness += """
+static void reset(void) {
+    pool = VB_INVALID_POOLID;
+    vb_ready = false;
+    init_error = pool_error = destroyed = 0;
+}
+int main(void) {
+    for (int camera = 0; camera <= 1; camera++) {
+        reset();
+        references = camera;
+        assert(display_pool_start() == 0);
+        assert(references == camera + 1);
+        assert(display_stop() == 0);
+        assert(destroyed == 1 && references == camera);
+    }
+    reset();
+    references = 0;
+    init_error = 1;
+    assert(display_pool_start() == -1);
+    assert(display_stop() == 0);
+    assert(!vb_ready && references == 0 && destroyed == 0);
+    reset();
+    pool_error = 1;
+    assert(display_pool_start() == -1);
+    assert(display_stop() == 0);
+    assert(references == 0 && destroyed == 0);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "test.c"
+            executable = Path(temporary) / "test"
+            source.write_text(harness)
+            subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", str(source),
+                            "-o", str(executable)], check=True, capture_output=True, timeout=15)
+            subprocess.run([str(executable)], check=True, capture_output=True, timeout=5)
+
     @unittest.skipUnless(shutil.which("mkfs.ext4") and shutil.which("debugfs"),
                          "ext4 tools are required for optional demo image injection")
     def test_image_payload_contains_vo_fix_and_optional_static_demo(self):

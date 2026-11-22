@@ -155,6 +155,8 @@ Ctrl-C 退出会关闭显示和背光。
 屏幕测试与 LVGL 均不再要求 `--hardware-checked`；该参数只表示人工确认，
 并非硬件检测，保留旧命令兼容。首次连接仍需核对接线和供电。
 程序与 `sample_dsi` 共用显示锁，不能同时运行。私有 VB 池不重设相机的全局池。
+LVGL 自行配对调用 `CVI_VB_Init/Exit`，持有独立的 VB 初始化引用，
+相机停止后也可单独运行；退出不会释放仍由相机持有的 VB 引用。
 已交叉编译为静态 RISC-V 程序，完成真实 LVGL 主机渲染及启动脚本回归。
 之前自制界面的首次实屏执行暴露了 SDK VO 多进程打开缺陷：只有首个文件被设置
 `private_data`，相机已打开 VO 时，LVGL 的 mmap 因空上下文卡在内核，
@@ -187,12 +189,14 @@ SDK 构建容器内执行
 GC2093 相机/Web demo 和官方 LVGL benchmark；后者位于 `/opt/lvgl-demo/`，
 不加入自启。仅在明确需要精简包时用 `GC2093_CAMERA_TEST=0` 或 `LVGL_DEMO=0`。
 板端 33 个持久脚本、相机/屏幕程序、模块及网络配置已与 SDK 精确核对一致。
-新官方界面完成全部场景与结果表的主机渲染回归，实屏和新镜像启动留给用户验收。
-修正计时后的新镜像为
-`install/soc_sg2002_licheervnano_sd/images/2026-11-22-auo620-gc2093-lvgl-benchmark-tickfix.img`，
-默认加载相机/屏幕驱动，屏幕和 LVGL 仍由用户手动执行；此次不刷卡。
-旧 `2026-11-22-auo620-gc2093-lvgl-benchmark.img` 虽可启动，但其中性能计时错误，
-应使用新的 `tickfix.img`。
+新官方界面完成全部场景与结果表的主机渲染回归及实板测试。
+包含计时和独立 VB 初始化修复的最新镜像为
+`install/soc_sg2002_licheervnano_sd/images/2026-11-22-auo620-gc2093-lvgl-final.img`，
+默认加载相机/屏幕驱动，屏幕和 LVGL 仍由用户手动执行；此次不刷卡，
+新镜像刷写后的冷启动仍需用户验收。
+旧 `2026-11-22-auo620-gc2093-lvgl-benchmark.img` 的性能计时错误；
+`tickfix.img` 修复计时，但漏了 LVGL 自身的 VB 初始化，停相机后不能独立运行。
+应使用新的 `lvgl-final.img`。
 该镜像已完成 35 个文件回读匹配、30 个运行依赖核验、原始 FIT/FIP、
 ext4 和分区审计；SHA256 及验证范围见
 [镜像验收记录](auo620-gc2093-image-validation.log)，旁边提供 `.img.sha256`。
