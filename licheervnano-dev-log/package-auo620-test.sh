@@ -18,6 +18,38 @@ output=$(realpath -m "$output")
 image_dir="$sdk/install/soc_sg2002_licheervnano_sd/images"
 image_name="${GC2093_IMAGE_NAME:-$(date +%F)-$label.img}"
 image="$image_dir/$image_name"
+ssh_keys=${SSH_AUTHORIZED_KEYS_FILE:-}
+if [[ -n "$ssh_keys" ]]; then
+    ssh_keys=$(realpath "$ssh_keys")
+    python3 - "$ssh_keys" <<'PY'
+import base64
+from pathlib import Path
+import struct
+import sys
+
+keys = 0
+if any(character in sys.argv[1] for character in '\n\r"\\'):
+    raise SystemExit("SSH_AUTHORIZED_KEYS_FILE path contains unsupported characters")
+for line in Path(sys.argv[1]).read_text().splitlines():
+    if not line.strip() or line.lstrip().startswith("#"):
+        continue
+    fields = line.split()
+    if len(fields) < 2 or fields[0] not in (
+        "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256",
+        "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
+    ):
+        raise SystemExit("SSH_AUTHORIZED_KEYS_FILE must contain plain public keys, never private keys")
+    blob = base64.b64decode(fields[1], validate=True)
+    if len(blob) < 4:
+        raise SystemExit("Invalid SSH public key")
+    length = struct.unpack(">I", blob[:4])[0]
+    if blob[4:4 + length] != fields[0].encode() or len(blob) <= 4 + length:
+        raise SystemExit("Invalid SSH public key")
+    keys += 1
+if not keys:
+    raise SystemExit("SSH_AUTHORIZED_KEYS_FILE contains no public keys")
+PY
+fi
 if [[ -e "$output" ]]; then
     echo "Output already exists; choose a new directory: $output" >&2
     exit 1
@@ -111,6 +143,22 @@ if [[ "$camera" == 1 ]]; then
         cmp "$script" "$work/startup-readback"
         debugfs -R "stat /etc/init.d/$name" "$rootfs" 2>&1 | grep 'Mode:  0755'
     done
+fi
+if [[ -n "$ssh_keys" ]]; then
+    debugfs -w -R 'mkdir /root/.ssh' "$rootfs"
+    debugfs -w -R 'set_inode_field /root/.ssh mode 040700' "$rootfs"
+    debugfs -w -R 'set_inode_field /root/.ssh uid 0' "$rootfs"
+    debugfs -w -R 'set_inode_field /root/.ssh gid 0' "$rootfs"
+    debugfs -w -R 'rm /root/.ssh/authorized_keys' "$rootfs"
+    printf 'cd /root/.ssh\nwrite "%s" authorized_keys\n' "$ssh_keys" |
+        debugfs -w -f /dev/stdin "$rootfs"
+    debugfs -w -R 'set_inode_field /root/.ssh/authorized_keys mode 0100600' "$rootfs"
+    debugfs -w -R 'set_inode_field /root/.ssh/authorized_keys uid 0' "$rootfs"
+    debugfs -w -R 'set_inode_field /root/.ssh/authorized_keys gid 0' "$rootfs"
+    debugfs -R "dump /root/.ssh/authorized_keys $work/ssh-keys-readback" "$rootfs"
+    cmp "$ssh_keys" "$work/ssh-keys-readback"
+    debugfs -R 'stat /root/.ssh' "$rootfs" 2>&1 | grep 'Mode:  0700'
+    debugfs -R 'stat /root/.ssh/authorized_keys' "$rootfs" 2>&1 | grep 'Mode:  0600'
 fi
 e2fsck -fn "$rootfs"
 staged_image="$work/test.img"

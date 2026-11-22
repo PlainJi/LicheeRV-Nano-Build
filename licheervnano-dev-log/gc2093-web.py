@@ -231,6 +231,7 @@ class Camera:
         self.saving_record = None
         self.last_saved = None
         self.last_error = None
+        self.startup_complete = False
         self.record_warning = None
         self.preview_queue = FrameQueue()
         self.frame_queue = FrameQueue()
@@ -283,9 +284,12 @@ class Camera:
                 )
                 if not ready or self.last_error:
                     raise RuntimeError(self.last_error or "Camera preview startup timed out")
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError) as error:
+            self._fail(error)
             self.stop()
             raise
+        finally:
+            self.startup_complete = True
 
     def _frames(self):
         try:
@@ -434,6 +438,8 @@ class Camera:
             }
 
     def control(self, command):
+        with self.condition:
+            self._healthy()
         with self.control_lock, socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
             client.settimeout(3)
             client.bind("\0gc2093-web-" + secrets.token_hex(12))
@@ -445,14 +451,14 @@ class Camera:
             return response
 
     def _healthy(self):
-        if self.last_error or not self.last_frame or time.monotonic() - self.last_frame > 3:
+        if self.closing.is_set() or self.last_error or not self.last_frame or time.monotonic() - self.last_frame > 3:
             raise RuntimeError(self.last_error or "Camera frames are stale")
 
     def status(self):
         with self.condition:
-            self._healthy()
             record = self.record or self.saving_record
             result = {
+                "connected": False, "state": "starting", "error": None, "isp": None,
                 "frames": self.frames, "gaps": self.gaps, "codec": self.codec,
                 "fps": ((self.frames - 1) * 1e6 / (self.last_pts - self.first_pts)
                         if self.frames > 1 else 0),
@@ -465,7 +471,15 @@ class Camera:
                 "last_saved": self.last_saved, "warning": self.record_warning,
                 "free_bytes": shutil.disk_usage(self.output).free,
             }
-        result["isp"] = parse_isp(self.control("status"))
+        try:
+            with self.condition:
+                self._healthy()
+            result["isp"] = parse_isp(self.control("status"))
+        except (OSError, RuntimeError) as error:
+            result["state"] = "offline" if self.startup_complete or self.last_error else "starting"
+            result["error"] = str(error)
+        else:
+            result.update(connected=True, state="online")
         return result
 
     def _new_path(self, extension):
@@ -751,6 +765,9 @@ class CameraHTTPServer(ThreadingHTTPServer):
         super().__init__(address, Handler)
         self.allowed_host = f"{address[0]}:{self.server_port}"
         self.allowed_hosts = {self.allowed_host, *allowed_hosts}
+        self.wildcard = address[0] == "0.0.0.0"
+        if self.wildcard:
+            self.allowed_hosts.discard(self.allowed_host)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -782,8 +799,14 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, status, value):
         self._send(status, "application/json", json.dumps(value).encode())
 
+    def _trusted_host(self):
+        host = self.headers.get("Host")
+        return host in self.server.allowed_hosts or (
+            self.server.wildcard and
+            host == f"{self.connection.getsockname()[0]}:{self.server.server_port}")
+
     def _authorized(self):
-        if self.headers.get("Host") not in self.server.allowed_hosts:
+        if not self._trusted_host():
             self._json(403, {"error": "Unexpected Host"})
             return False
         if self.server.token is None:
@@ -806,7 +829,7 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(parsed.query)
         if parsed.path == "/" and "token" in query and self.server.token is not None:
             supplied = query["token"][0]
-            if self.headers.get("Host") not in self.server.allowed_hosts or not supplied.isascii() or not hmac.compare_digest(
+            if not self._trusted_host() or not supplied.isascii() or not hmac.compare_digest(
                 supplied, self.server.token
             ):
                 self._json(403, {"error": "Invalid access URL"})
@@ -865,6 +888,8 @@ class Handler(BaseHTTPRequestHandler):
             route = urlsplit(self.path).path
             camera = self.server.camera
             if route == "/api/isp":
+                with camera.condition:
+                    camera._healthy()
                 self._json(200, {"message": camera.control(isp_command(body))})
             elif route == "/api/files/delete":
                 self._json(200, camera.delete_files(body))
@@ -975,8 +1000,8 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("/mnt/data/gc2093-web"))
     args = parser.parse_args()
     address = ipaddress.ip_address(args.bind)
-    if os.geteuid() != 0 or address.version != 4 or address.is_unspecified or not 1 <= args.port <= 65535:
-        parser.error("Run as root, bind an explicit local IPv4 address, and choose port 1..65535")
+    if os.geteuid() != 0 or address.version != 4 or not 1 <= args.port <= 65535:
+        parser.error("Run as root, bind a local IPv4 address (or 0.0.0.0), and choose port 1..65535")
     for host in args.allow_host:
         try:
             host_ip, host_port = host.split(":")
@@ -985,27 +1010,35 @@ def main():
                 raise ValueError("Invalid port")
         except ValueError:
             parser.error("--allow-host must be an explicit IPv4 address and port")
-    if not shutil.which("ffmpeg"):
-        parser.error("ffmpeg is required for copy-only preview remux")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     stop = threading.Event()
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, lambda *_: stop.set())
     camera = Camera(args.program, args.config, args.output)
+    camera.output.mkdir(mode=0o700, parents=True, exist_ok=True)
     token = None if args.no_auth else secrets.token_urlsafe(24)
     server = CameraHTTPServer((args.bind, args.port), camera, token, args.allow_host)
-    server.timeout = 0.5
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
     try:
-        camera.start()
         access_query = "" if token is None else f"?token={token}"
-        print(f"Camera Web ready: http://{args.bind}:{args.port}/{access_query}", flush=True)
+        if args.bind == "0.0.0.0":
+            print(f"Camera Web ready: all local IPv4 addresses, port {args.port}; "
+                  f"open http://BOARD_IP:{args.port}/{access_query}", flush=True)
+        else:
+            print(f"Camera Web ready: http://{args.bind}:{args.port}/{access_query}", flush=True)
         if token is None:
             LOG.warning("Login disabled: anyone with network access can view and control the camera")
         print(f"PID: {os.getpid()}. Trusted local link only; no TLS. "
               "Ctrl-C stops the service and finalizes recording.", flush=True)
-        while not stop.is_set():
-            server.handle_request()
+        try:
+            camera.start()
+        except (OSError, RuntimeError) as error:
+            LOG.error("Camera unavailable; HTTP and saved files remain accessible: %s", error)
+        stop.wait()
     finally:
+        server.shutdown()
+        serving.join()
         server.server_close()
         camera.stop()
 

@@ -15,6 +15,8 @@ header{justify-content:space-between;align-items:baseline;margin-bottom:18px}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px}
 .panel{background:#192230;border:1px solid #2e3b50;border-radius:12px;padding:16px;margin-bottom:16px}
 #previewStage{position:relative;background:#000;border-radius:8px;overflow:hidden}
+#cameraState{position:absolute;inset:0;align-items:center;justify-content:center;color:#b9c9de;pointer-events:none}
+#cameraState:not([hidden]){display:flex}
 video{width:100%;aspect-ratio:16/9;background:#000;border-radius:8px;display:block}
 #fullscreen{position:absolute;right:10px;bottom:10px;background:#192230b3;font-size:12px}
 #previewStage:fullscreen{width:100vw;height:100vh;border-radius:0}
@@ -63,7 +65,7 @@ dialog::backdrop{background:#000a}.image-tools{margin-bottom:12px;font-size:12px
 <div class="layout">
 <main>
 <section class="panel" id="previewPanel">
-<div id="previewStage"><video id="preview" autoplay muted playsinline></video><button id="fullscreen">全屏预览</button></div>
+<div id="previewStage"><video id="preview" autoplay muted playsinline></video><div id="cameraState">相机连接中…</div><button id="fullscreen">全屏预览</button></div>
 </section>
 <section class="panel"><div class="file-heading"><h2>文件列表</h2><span id="storage">读取容量…</span></div>
 <div class="file-tools"><label class="select-all"><input id="selectAll" type="checkbox">全选</label>
@@ -104,7 +106,7 @@ dialog::backdrop{background:#000a}.image-tools{margin-bottom:12px;font-size:12px
 <div id="notice" role="status" aria-live="polite"></div>
 <div class="actions">
 <button id="record" class="primary" disabled>开始录像</button>
-<button id="photo">抓拍照片</button>
+<button id="photo" disabled>抓拍照片</button>
 </div>
 </section>
 </aside>
@@ -122,14 +124,14 @@ const manualSliders = ["exposure", "again", "dgain", "ispGain"];
 const sliders = [...manualSliders, "sharpen", "presharpen", "ynr"];
 const editing = new Set(), selectedFiles = new Set();
 let ispQueue = Promise.resolve(), ispPending = 0, refreshSequence = 0, storage = null;
-let noticeKind = "operation", observedSavedName, observedWarning, recordPending = false;
+let noticeKind = "operation", observedSavedName, observedWarning, recordPending = false, photoPending = false;
 function notice(text, error = false, kind = "operation") {
   $("notice").textContent = text; $("notice").className = error ? "error" : ""; noticeKind = kind;
 }
 function savedText(saved) { return `已保存 ${saved.name} · ${saved.frames} 帧 · ${saved.fps.toFixed(2)} fps`; }
 function updateRecordButton() {
   const recording = latest && latest.recording, saving = recording && recording.state === "saving";
-  $("record").disabled = !latest || recordPending || !!saving;
+  $("record").disabled = !latest || (latest.connected === false && !recording) || recordPending || !!saving;
   $("record").className = recording ? "danger" : "primary";
   $("record").textContent = recordPending ? (recording ? "正在停止…" : "正在开始…") :
     saving ? "保存中…" : recording ? "停止录像" : "开始录像";
@@ -177,7 +179,7 @@ function changeISP(command, values = []) {
       notice(error.message, true);
     } finally {
       ispPending--;
-      $("auto").disabled = ispPending > 0;
+      $("auto").disabled = ispPending > 0 || !latest || latest.connected === false;
       try { await refresh(); } catch (error) { notice(error.message, true); }
     }
   });
@@ -190,12 +192,28 @@ async function refresh() {
   const sequence = ++refreshSequence, result = await api("/api/status");
   if (sequence !== refreshSequence) return result;
   latest = result;
+  const online = latest.connected !== false;
+  $("cameraState").hidden = online;
+  for (const name of [...sliders, "reset"]) $(name).disabled = !online;
+  $("auto").disabled = !online || ispPending > 0;
+  $("photo").disabled = !online || photoPending;
+  updateRecordButton();
+  if (storage) updateStorage({...storage, free_bytes: latest.free_bytes});
+  if (!online) {
+    const message = latest.state === "starting" ? "相机连接中…" : "相机未连接或不可用";
+    $("cameraState").textContent = message;
+    $("fps").textContent = "--.--"; $("exposureMode").textContent = "相机离线";
+    $("status").textContent = message;
+    if (previewController && !previewController.signal.aborted) stopPreview();
+    previewClock = null; $("latency").textContent = "---";
+    notice(latest.state === "starting" ? message : `${message}：${latest.error}`, true, "camera");
+    return result;
+  }
+  if (noticeKind === "camera") notice("");
   $("fps").textContent = latest.fps.toFixed(2);
   $("exposureMode").textContent = latest.isp.mode === "auto" ? "自动曝光" : "手动曝光";
   const a = latest.isp.actual;
   $("status").textContent = `亮度 ${a.luma} · ${latest.frames} 帧 · 帧间隔 >50ms ${latest.gaps} 帧`;
-  if (storage) updateStorage({...storage, free_bytes: latest.free_bytes});
-  updateRecordButton();
   const savedName = latest.last_saved ? latest.last_saved.name : null;
   if (latest.last_saved && ((observedSavedName === undefined && !$("notice").textContent) ||
       (observedSavedName !== undefined && savedName !== observedSavedName))) notice(savedText(latest.last_saved));
@@ -290,7 +308,8 @@ for (const name of sliders) {
 $("auto").onchange = () => changeISP($("auto").checked ? "auto" : "manual", $("auto").checked ? [] : manualValues());
 $("reset").onclick = () => changeISP("reset");
 async function toggleRecording() {
-  if (recordPending || !latest || (latest.recording && latest.recording.state === "saving")) return;
+  if (recordPending || !latest || (latest.connected === false && !latest.recording) ||
+      (latest.recording && latest.recording.state === "saving")) return;
   const stopping = !!latest.recording;
   recordPending = true;
   updateRecordButton();
@@ -313,11 +332,17 @@ async function toggleRecording() {
 }
 $("record").onclick = toggleRecording;
 $("photo").onclick = () => action(async () => {
+  if (!latest || latest.connected === false || photoPending) return;
+  photoPending = true;
   $("photo").disabled = true;
   $("photo").textContent = "拍照处理中…";
   notice("正在拍照…");
   try { const result = await api("/api/photo", {}); notice(`照片已保存（${result.seconds.toFixed(2)} 秒）：${result.name}`); await files(); }
-  finally { $("photo").disabled = false; $("photo").textContent = "拍照 JPEG"; }
+  finally {
+    photoPending = false;
+    $("photo").disabled = !latest || latest.connected === false;
+    $("photo").textContent = "抓拍照片";
+  }
 });
 $("refreshFiles").onclick = () => action(files);
 function previewImage(name) {
@@ -405,6 +430,7 @@ async function startPreview() {
   try {
     const status = latest || await refresh();
     if (current !== generation || controller.signal.aborted) return;
+    if (status.connected === false) return;
     const mime = `video/mp4; codecs="${status.codec}"`;
     if (!MediaSource.isTypeSupported(mime)) throw new Error("浏览器不支持此 H.264 预览，请使用较新的 Chrome / Edge / Firefox");
     const opened = previewEvent(media, "sourceopen", controller.signal);
@@ -459,6 +485,12 @@ $("preview").addEventListener("playing", () => {
   if (noticeKind === "preview") notice("");
 });
 async function syncPreviewClock() {
+  if (!latest || latest.connected === false) {
+    previewClock = null;
+    $("latency").textContent = "---";
+    setTimeout(syncPreviewClock, 1000);
+    return;
+  }
   const started = performance.now();
   try {
     const clock = await api("/api/preview-clock"), ended = performance.now();
@@ -501,9 +533,13 @@ function presented(now, metadata) {
 if ("requestVideoFrameCallback" in $("preview")) $("preview").requestVideoFrameCallback(presented);
 else $("latency").title = "此浏览器不支持显示帧时间测量";
 async function poll() {
-  try { await refresh(); } catch (error) { $("fps").textContent = "--.--"; notice(error.message, true); }
+  try {
+    await refresh();
+    if (latest.connected !== false) resumePreview();
+  } catch (error) { $("fps").textContent = "--.--"; notice(error.message, true); }
   setTimeout(poll, 2000);
 }
+for (const name of [...sliders, "reset", "auto"]) $(name).disabled = true;
 poll(); action(files); startPreview(); syncPreviewClock();
 </script>
 </html>

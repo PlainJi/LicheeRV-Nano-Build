@@ -352,13 +352,33 @@ the existing `S30gadget_nic` remains responsible for generating them.
 DNS, matching the board. This requires a DNS service on the host; the SDK does
 not configure host DNS forwarding or NAT.
 
-`gc2093-web-start` waits up to 60 seconds for NCM `usb1 / 10.253.38.1`,
-then starts the Python service on that address at port 8080, allowing forwarded
+`gc2093-web-start` listens on `0.0.0.0:8080` without waiting for NCM.
+Home `192.168.2.9:8080` and company `10.253.38.1:8080` work directly, allowing forwarded
 Host `10.20.60.73:8080`. It explicitly passes `--no-auth`, preserving the user's
 trusted-network setup. Direct Python startup remains authenticated unless
 that switch is supplied. Unknown Host headers, foreign origins and missing
 control headers are still rejected, including in the no-auth mode.
 No-auth is not suitable for untrusted networks.
+With a wildcard listener, a direct Host must exactly match the connection's
+local destination IPv4 and service port. This supports interfaces configured
+after startup without allowing arbitrary Host names or removing Origin checks.
+
+HTTP starts before camera initialization. `/api/status` returns `connected`,
+`state` (`starting`, `online`, `offline`), the diagnostic `error`, and a nullable
+`isp`. A failed camera startup is logged and cleaned up without stopping HTTP.
+The offline page displays a camera-unavailable message, disables ISP/photo/start
+recording controls, and keeps existing file listing/download/deletion available.
+Camera actions and preview return 503 rather than reporting false success.
+After reconnecting the camera safely, restart the Web service; automatic hardware
+reinitialization or live connector hot-plugging is not implemented.
+
+For future images, pass `SSH_AUTHORIZED_KEYS_FILE=/path/to/authorized_keys` to
+`package-auo620-test.sh`. This opt-in input accepts plain public keys only,
+rejects private-key input, installs root-owned `/root/.ssh` (0700) and
+`authorized_keys` (0600), and verifies exact readback. No personal keys belong
+in the repository. When unset, the base image's SSH authorization is unchanged.
+If packaging in Docker, explicitly mount only the public-key input read-only
+and forward this variable; do not mount private keys.
 
 The executable `S99gc2093-web` provides start/stop/restart/status, readiness
 checks and graceful shutdown. It skips images without an installed runner.
@@ -376,12 +396,26 @@ Preview FFmpeg uses `skip_trailer` to avoid growing an end index for a stream
 that is never intended to be seekable or finalized as a recording. Ordinary
 saved MP4 finalization is unchanged.
 
-All 26 host Web regressions pass, including pending-play frame feeding,
+All 31 host Web regressions pass, including pending-play frame feeding,
 background cancellation/resume, authenticated/no-auth forwarded Host and
 Origin checks, missing-runner skip and visible startup failure. JavaScript,
-shell and packaging-script syntax checks pass. This integration does not
-rebuild/flash a complete image or reconnect the intentionally disconnected
-camera; prior hardware measurements below are not a new board acceptance run.
+shell and packaging-script syntax checks pass. New checks cover HTTP during
+initialization and after failure, offline media access and camera-action errors,
+startup cleanup, wildcard destination Host checks, offline UI, and public-key
+image injection/readback/modes. The SSH injection test uses a disposable ext4
+filesystem; this repair does not rebuild or flash a complete image.
+
+Board repair verification: both home and NCM-local URLs returned 200, the
+camera remained online at 29.99 fps with zero gaps, and H.264 preview MP4
+initialization was received. A separate `--program /bin/false` instance on
+port 8081 proved HTTP survives startup failure without touching the connected
+camera pipeline. Chrome verified the online MSE/control state and the offline
+message/disabled camera controls. That instance and its temporary files were
+removed afterward. SSH BatchMode login succeeds after installing the host's
+public key. Previous ISP settings were restored, with no active recording or
+media changes. The company's external TCP forwarding was not tested from home.
+See `gc2093-web-repair.log`; the installed service is persistent, but no new
+complete image was generated or flashed for this repair.
 
 The Web process owns a single persistent hardware camera pipeline using
 `--gc2093-service CONFIG.ini`. The native process sends bounded, framed H.264

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import base64
 import http.client
 import importlib.util
 import io
@@ -294,6 +295,7 @@ const $ = id => {
   return elements.get(id);
 };
 let latest = null, refreshSequence = 0, storage = null, ispPending = 1;
+const sliders = [];
 const editing = new Set();
 const status = {fps:29.99, frames:200, gaps:0, recording:null, warning:null,
   isp:{mode:"auto",actual:{luma:49}},
@@ -685,6 +687,206 @@ const api = async () => status;
                     server.shutdown()
                     server.server_close()
                     thread.join()
+
+    def test_wildcard_accepts_only_destination_ip_or_explicit_forwarder(self):
+        server = web.CameraHTTPServer(("0.0.0.0", 0), self.camera, None, ["10.20.60.73:8080"])
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            for destination in ("127.0.0.1", "127.0.0.2"):
+                for host, expected in (
+                    (f"{destination}:{server.server_port}", 200),
+                    ("10.20.60.73:8080", 200),
+                    ("hostile.example", 403),
+                    (f"0.0.0.0:{server.server_port}", 403),
+                    (f"192.168.2.9:{server.server_port}", 403),
+                ):
+                    connection = http.client.HTTPConnection(destination, server.server_port, timeout=3)
+                    connection.request("GET", "/api/status", headers={"Host": host})
+                    response = connection.getresponse()
+                    response.read()
+                    connection.close()
+                    self.assertEqual(response.status, expected)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_main_serves_http_before_camera_initializes_and_after_start_failure(self):
+        self.muxer_patch.stop()
+        original_server = web.CameraHTTPServer
+        servers, signals = [], {}
+        name = "20261122-010203.jpg"
+        (self.output / name).write_bytes(b"existing photo")
+
+        def server_factory(address, camera, token, allowed_hosts):
+            server = original_server(("127.0.0.1", 0), camera, token, allowed_hosts)
+            servers.append(server)
+            return server
+
+        def request(method, path, body=None):
+            server = servers[0]
+            headers = {"Host": server.allowed_host}
+            if body is not None:
+                body = json.dumps(body)
+                headers.update({"Content-Type": "application/json", "X-Camera-Control": "1"})
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            connection.request(method, path, body, headers)
+            response = connection.getresponse()
+            data = response.read()
+            connection.close()
+            return response.status, data
+
+        def fail_start(camera):
+            self.assertEqual(request("GET", "/")[0], 200)
+            self.assertEqual(json.loads(request("GET", "/api/status")[1])["state"], "starting")
+            camera.last_error = "Sensor initialization failed: no frames"
+            camera.startup_complete = True
+            camera.stop()
+            raise RuntimeError(camera.last_error)
+
+        def log_error(message, *args):
+            if not message.startswith("Camera unavailable"):
+                return
+            status, data = request("GET", "/api/status")
+            self.assertEqual(status, 200)
+            result = json.loads(data)
+            self.assertFalse(result["connected"])
+            self.assertEqual(result["state"], "offline")
+            self.assertIn("Sensor initialization", result["error"])
+            self.assertIsNone(result["isp"])
+            self.assertEqual(request("GET", "/")[0], 200)
+            self.assertEqual(json.loads(request("GET", "/api/files")[1])["files"][0]["name"], name)
+            self.assertEqual(request("GET", "/media/" + name), (200, b"existing photo"))
+            for path in ("/api/record/start", "/api/photo", "/api/isp"):
+                body = {"command": "auto"} if path == "/api/isp" else {}
+                self.assertEqual(request("POST", path, body)[0], 503)
+            self.assertEqual(request("GET", "/preview.mp4")[0], 503)
+            self.assertEqual(request("POST", "/api/files/delete", {"names": [name]})[0], 200)
+            signals[web.signal.SIGTERM](None, None)
+
+        with patch.object(web.os, "geteuid", return_value=0), patch(
+            "sys.argv", ["gc2093-web.py", "--no-auth", "--output", str(self.output)]
+        ), patch.object(web, "CameraHTTPServer", side_effect=server_factory), patch.object(
+            web.Camera, "start", fail_start
+        ), patch.object(web.signal, "signal", side_effect=lambda number, handler: signals.update(
+            {number: handler}
+        )), patch.object(web.LOG, "error", side_effect=log_error):
+            web.main()
+        self.assertTrue(servers[0].camera.closing.is_set())
+
+    def test_failed_start_records_error_and_closes_any_started_muxer(self):
+        self.muxer_patch.stop()
+        for missing in ("ffmpeg", "camera program"):
+            with self.subTest(missing=missing):
+                camera = web.Camera("unused", "unused", self.output)
+                muxer = MagicMock()
+                muxer.poll.return_value = None
+                error = FileNotFoundError("Missing " + missing)
+                effects = [error] if missing == "ffmpeg" else [muxer, error]
+                with patch.object(web.subprocess, "Popen", side_effect=effects):
+                    with self.assertRaises(FileNotFoundError):
+                        camera.start()
+                self.assertTrue(camera.closing.is_set())
+                self.assertTrue(camera.startup_complete)
+                self.assertEqual(camera.status()["state"], "offline")
+                self.assertEqual(camera.status()["error"], str(error))
+                if missing != "ffmpeg":
+                    muxer.terminate.assert_called_once()
+
+    @unittest.skipUnless(shutil.which("mkfs.ext4") and shutil.which("debugfs"),
+                         "ext4 tools are needed for SSH image injection regression")
+    def test_image_packager_installs_only_opt_in_public_keys_with_restricted_modes(self):
+        self.muxer_patch.stop()
+        source = Path(__file__).with_name("package-auo620-test.sh").read_text()
+        blocks = source.split('if [[ -n "$ssh_keys" ]]; then')[1:]
+        snippet = "\n".join('if [[ -n "$ssh_keys" ]]; then' + block.split("\nfi", 1)[0] + "\nfi"
+                            for block in blocks)
+        rootfs = self.output / "rootfs.ext4"
+        with rootfs.open("wb") as handle:
+            handle.truncate(8 * 1024 * 1024)
+        web.subprocess.run(["mkfs.ext4", "-q", "-F", str(rootfs)], check=True, timeout=5)
+        web.subprocess.run(["debugfs", "-w", "-R", "mkdir /root", str(rootfs)],
+                           check=True, capture_output=True, timeout=5)
+        key = self.output / "public key.pub"
+        key_type = b"ssh-ed25519"
+        blob = struct.pack(">I", len(key_type)) + key_type + struct.pack(">I", 32) + b"k" * 32
+        key.write_text("ssh-ed25519 " + base64.b64encode(blob).decode() + " test-only\n")
+        prefix = f'rootfs="{rootfs}"\nwork="{self.output}"\n'
+        result = web.subprocess.run(
+            ["bash", "-c", "set -eu\n" + prefix + f'ssh_keys="{key}"\n' + snippet],
+            capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.output / "ssh-keys-readback").read_bytes(), key.read_bytes())
+        self.assertIn("Mode:  0700", result.stdout)
+        self.assertIn("Mode:  0600", result.stdout)
+        web.subprocess.run(["e2fsck", "-fn", str(rootfs)], check=True,
+                           capture_output=True, timeout=5)
+        key.write_text("-----BEGIN OPENSSH PRIVATE KEY-----\ninvalid\n")
+        result = web.subprocess.run(
+            ["bash", "-c", "set -eu\n" + prefix + f'ssh_keys="{key}"\n' + snippet],
+            capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("never private keys", result.stderr)
+        result = web.subprocess.run(
+            ["bash", "-c", "set -eu\nssh_keys=''\n" + snippet],
+            capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed for offline UI regression")
+    def test_offline_ui_disables_camera_controls_without_disabling_file_tools(self):
+        self.muxer_patch.stop()
+        html = Path(__file__).with_name("gc2093-web.html").read_text()
+        refresh = "async function refresh()" + html.split("async function refresh()", 1)[1].split(
+            "async function files()", 1)[0]
+        button = "function updateRecordButton()" + html.split("function updateRecordButton()", 1)[1].split(
+            "function syncControlHeight()", 1)[0]
+        script = """
+const assert = require("node:assert/strict");
+const elements = new Map();
+const $ = id => {
+  if (!elements.has(id)) elements.set(id, {disabled: false, textContent: "", hidden: false});
+  return elements.get(id);
+};
+const manualSliders = ["exposure", "again", "dgain", "ispGain"];
+const sliders = [...manualSliders, "sharpen", "presharpen", "ynr"];
+let latest = null, refreshSequence = 0, storage = null, ispPending = 0, recordPending = false;
+let photoPending = false, previewController = null, previewClock = null, stopped = 0;
+let noticeKind = "operation", observedSavedName, observedWarning;
+const editing = new Set();
+const stopPreview = () => { stopped++; previewController = null; };
+const notice = (text, error, kind = "operation") => { $("notice").textContent = text; noticeKind = kind; };
+const setSlider = () => {};
+const savedText = () => "";
+const updateStorage = () => {};
+let result = {connected: false, state: "offline", error: "Sensor initialization failed", isp: null};
+const api = async () => result;
+""" + button + refresh + """
+(async () => {
+  previewController = {signal: {aborted: false}};
+  await refresh();
+  for (const id of [...sliders, "reset", "auto", "record", "photo"]) assert.equal($(id).disabled, true);
+  for (const id of ["refreshFiles", "deleteFiles"]) assert.equal($(id).disabled, false);
+  assert.equal(stopped, 1);
+  assert.match($("cameraState").textContent, /相机未连接/);
+  assert.match($("notice").textContent, /Sensor initialization failed/);
+  result = {connected: true, state: "online", fps: 30, frames: 100, gaps: 0,
+    recording: null, last_saved: null, warning: null,
+    isp: {mode: "auto", actual: {luma: 50}, sharpen: {}, presharpen: {}, ynr: {}}};
+  await refresh();
+  for (const id of [...sliders, "reset", "auto", "record", "photo"]) assert.equal($(id).disabled, false);
+  assert.equal($("cameraState").hidden, true);
+  assert.equal($("notice").textContent, "");
+  photoPending = true;
+  await refresh();
+  assert.equal($("photo").disabled, true);
+  ispPending = 1;
+  await refresh();
+  assert.equal($("exposure").disabled, false);
+  assert.equal($("auto").disabled, true);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        web.subprocess.run(["node", "-"], input=script, text=True, check=True, timeout=5)
 
     def test_init_start_skips_non_camera_images_and_reports_start_failure(self):
         self.muxer_patch.stop()
