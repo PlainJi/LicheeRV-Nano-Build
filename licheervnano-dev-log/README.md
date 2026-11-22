@@ -70,6 +70,20 @@
   [gc2093-host-regression.log](gc2093-host-regression.log)；实板数据及限制见 GC2093 验证说明。
   11 月 22 日板端改动融合的 26 项回归见
   [gc2093-board-integration.log](gc2093-board-integration.log)，覆盖后台播放恢复、转发访问及自启门控。
+  11 月 22 日重新生成 `2026-11-22-auo620-gc2093-web-offline-test.img`，
+  已加入本机可用的 SSH 公钥、家庭/公司监听和相机离线网页；镜像及 `.img.sha256` 位于
+  `install/soc_sg2002_licheervnano_sd/images/`，不将镜像或个人公钥提交 Git。
+  [镜像验收记录](gc2093-image-validation.log)：31 项主机 Web 回归通过，
+  27 个镜像文件精确回读、30 个 RISC-V 运行库/程序依赖核验，SSH 0700/0600、FIP、
+  USB、ext4、分区及保留的兼容内核均通过。板端运行文件/依赖与新镜像一致，
+  提取镜像 Web 代码验证离线网页；边录像边抓拍实测 119 帧、29.9902fps，
+  JPEG 总耗时 0.14 秒，MP4/JPEG 完整解码通过，测试媒体已删除。
+  可复用检查入口为 `check-gc2093-image.py IMAGE --base BASE --authorized-keys PUBLIC_KEYS`。
+  使用 Ubuntu 22.04 构建容器及 SDK 的 e2fsprogs；容器审计用户需有 passwd 条目，
+  打包还需只读挂载外部 LCD 参考文件和公钥输入，不挂载私钥。
+  新镜像尚未刷卡验证开机，也未新增屏幕实测。NTP 配置/程序一致且 daemon 在运行，
+  但家用主机 `192.168.2.100:53` 拒绝 DNS 查询，板端时间仍为 1970，联网同步未通过；
+  本次未修改共享主机的 DNS/NAT 配置。
 
 ## 尚未完成的计划
 
