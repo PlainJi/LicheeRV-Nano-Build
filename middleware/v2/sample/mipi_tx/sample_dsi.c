@@ -612,13 +612,22 @@ static int auo620_backlight(int level)
 {
 	const char *path = "/sys/class/misc/mipi-tx/device/backlight_gpio";
 	FILE *control = fopen(path, "w");
-	int result;
+	int result, observed = -1;
 
 	if (!control) {
 		perror(path);
 		return -1;
 	}
 	result = fprintf(control, "%d\n", level) < 0 ? -1 : 0;
+	if (fclose(control) != 0)
+		result = -1;
+	control = fopen(path, "r");
+	if (!control) {
+		perror(path);
+		return -1;
+	}
+	if (fscanf(control, "%d", &observed) != 1 || observed != level)
+		result = -1;
 	if (fclose(control) != 0)
 		result = -1;
 	if (result)
@@ -728,7 +737,8 @@ static int auo620_test(void)
 			(int)g_panel_desc.dev_cfg->lane_id[lane], g_panel_desc.dev_cfg->lane_pn_swap[lane]);
 	if (mipi_tx_disable(fd) != 0 ||
 		mipi_tx_cfg(fd, g_panel_desc.dev_cfg) != 0 ||
-		mipi_tx_set_hs_settle(fd, g_panel_desc.hs_timing_cfg) != 0)
+		mipi_tx_set_hs_settle(fd, g_panel_desc.hs_timing_cfg) != 0 ||
+		auo620_backlight(0) != 0)
 		goto close_device;
 	if (strcmp(auo620_test_mode, "probe") == 0) {
 		result = auo620_probe();

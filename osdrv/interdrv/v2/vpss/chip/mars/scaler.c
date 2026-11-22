@@ -3421,6 +3421,9 @@ void sclr_disp_set_pattern(enum sclr_disp_pat_type type,
 	case SCL_PAT_TYPE_H_GRAD:
 	case SCL_PAT_TYPE_FULL: {
 		if (color == SCL_PAT_COLOR_USR) {
+			_reg_write_mask(reg_base + REG_SCL_DISP_PAT_COLOR0, 0x03ff03ff,
+					((u32)rgb[1] << 16) | rgb[0]);
+			_reg_write_mask(reg_base + REG_SCL_DISP_PAT_COLOR1, 0x000003ff, rgb[2]);
 			_reg_write_mask(reg_base + REG_SCL_DISP_PAT_COLOR1, 0x03ff0000, rgb[0] << 16);
 			_reg_write_mask(reg_base + REG_SCL_DISP_PAT_COLOR2, 0x03ff03ff, rgb[2] << 16 | rgb[1]);
 			_reg_write(reg_base + REG_SCL_DISP_PAT_COLOR3, rgb[1] << 16 | rgb[0]);
@@ -4048,7 +4051,7 @@ int sclr_dsi_dcs_read_buffer(u8 di, const u16 data_param, u8 *data, size_t len)
 	sclr_dsi_set_mode(SCLR_DSI_MODE_ESC);
 	if (_dsi_chk_and_clean_mode(SCLR_DSI_MODE_ESC) != 0) {
 		pr_err("[cvi_mipi_tx] %s: BTA error.\n", __func__);
-		return ret;
+		return -ETIMEDOUT;
 	}
 
 	// check result

@@ -58,10 +58,13 @@ test ! -e "$image"
 geometry=$(python3 -c 'import struct,sys; from pathlib import Path; path=Path(sys.argv[1]); header=path.open("rb").read(512); assert header[510:512]==b"\x55\xaa"; boot=header[446:462]; entry=header[462:478]; assert boot[4] in (0xb,0xc,0xe) and entry[4]==0x83; boot_start,boot_count=struct.unpack_from("<II",boot,8); start,count=struct.unpack_from("<II",entry,8); assert count>0 and boot_count>0 and boot_start+boot_count<=start and (start+count)*512==path.stat().st_size; print(boot_start*512,boot_count*512,start*512,count*512)' "$base")
 read -r boot_offset boot_size root_offset root_size <<< "$geometry"
 module="$sdk/osdrv/interdrv/v2/vo/soph_mipi_tx.ko"
+vpss_module="$sdk/osdrv/interdrv/v2/vpss/soph_vpss.ko"
 program="$sdk/middleware/v2/sample/mipi_tx/sample_dsi"
 test -r "$module"
+test -r "$vpss_module"
 test -x "$program"
 python3 "$sdk/licheervnano-dev-log/check-auo620.py" --reference "$sdk/../hardware/lcd/AUO6.2-8394F-test自写.txt"
+python3 "$sdk/licheervnano-dev-log/check-auo620-driver.py"
 mkdir -p "$(dirname "$output")" "$image_dir"
 work=$(mktemp -d "$(dirname "$output")/.camera-package.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -73,13 +76,15 @@ e2fsck -fn "$rootfs"
 debugfs -R "dump /mnt/system/ko/soph_mipi_tx.ko $package_dir/auo620-test/original-soph_mipi_tx.ko" "$rootfs"
 original_version=$(strings "$package_dir/auo620-test/original-soph_mipi_tx.ko" | grep '^vermagic=')
 test "$original_version" = "$(strings "$module" | grep '^vermagic=')"
+test "$original_version" = "$(strings "$vpss_module" | grep '^vermagic=')"
 test "$original_version" = 'vermagic=5.10.4-tag- preempt mod_unload riscv'
 cp "$module" "$package_dir/auo620-test/soph_mipi_tx.ko"
+cp "$vpss_module" "$package_dir/auo620-test/soph_vpss.ko"
 cp "$program" "$package_dir/auo620-test/sample_dsi"
 cp "$sdk/licheervnano-dev-log/auo620-test.sh" "$package_dir/auo620-test/auo620-test.sh"
 cp "$sdk/licheervnano-dev-log/auo620-validation.md" "$package_dir/auo620-test/README.md"
 debugfs -w -R 'mkdir /opt/auo620-test' "$rootfs"
-for name in sample_dsi auo620-test.sh soph_mipi_tx.ko original-soph_mipi_tx.ko README.md; do
+for name in sample_dsi auo620-test.sh soph_mipi_tx.ko soph_vpss.ko original-soph_mipi_tx.ko README.md; do
     debugfs -w -R "write $package_dir/auo620-test/$name /opt/auo620-test/$name" "$rootfs"
 done
 debugfs -w -R 'set_inode_field /opt/auo620-test/sample_dsi mode 0100755' "$rootfs"
@@ -87,6 +92,10 @@ debugfs -w -R 'rm /mnt/system/ko/soph_mipi_tx.ko' "$rootfs"
 debugfs -w -R "write $module /mnt/system/ko/soph_mipi_tx.ko" "$rootfs"
 debugfs -R "dump /mnt/system/ko/soph_mipi_tx.ko $work/module-readback.ko" "$rootfs"
 cmp "$module" "$work/module-readback.ko"
+debugfs -w -R 'rm /mnt/system/ko/soph_vpss.ko' "$rootfs"
+debugfs -w -R "write $vpss_module /mnt/system/ko/soph_vpss.ko" "$rootfs"
+debugfs -R "dump /mnt/system/ko/soph_vpss.ko $work/vpss-readback.ko" "$rootfs"
+cmp "$vpss_module" "$work/vpss-readback.ko"
 debugfs -R "dump /opt/auo620-test/sample_dsi $work/program-readback" "$rootfs"
 cmp "$program" "$work/program-readback"
 debugfs -R 'stat /opt/auo620-test/sample_dsi' "$rootfs" 2>&1 | grep 'Mode:  0755'
@@ -179,6 +188,9 @@ staged_image="$work/test.img"
 cp --reflink=auto --sparse=always "$base" "$staged_image"
 dd if="$rootfs" of="$staged_image" bs=512 seek=$((root_offset / 512)) conv=notrunc,sparse status=progress
 if [[ "$camera" == 1 ]]; then
+    mcopy -o -i "$staged_image@@$boot_offset" "$sdk/install/soc_sg2002_licheervnano_sd/boot.sd" ::boot.sd
+    mcopy -i "$staged_image@@$boot_offset" ::boot.sd "$work/boot-readback.sd"
+    cmp "$sdk/install/soc_sg2002_licheervnano_sd/boot.sd" "$work/boot-readback.sd"
     mcopy -o -i "$staged_image@@$boot_offset" "$sdk/install/soc_sg2002_licheervnano_sd/fip.bin" ::fip.bin
     mcopy -i "$staged_image@@$boot_offset" ::fip.bin "$work/fip-readback.bin"
     cmp "$sdk/install/soc_sg2002_licheervnano_sd/fip.bin" "$work/fip-readback.bin"

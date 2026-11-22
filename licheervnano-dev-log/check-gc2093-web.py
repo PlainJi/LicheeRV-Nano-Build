@@ -829,6 +829,42 @@ const api = async () => status;
                 if missing != "ffmpeg":
                     muxer.terminate.assert_called_once()
 
+    @unittest.skipUnless(shutil.which("mformat") and shutil.which("mcopy"),
+                         "mtools are needed for rebuilt boot packaging regression")
+    def test_image_packager_replaces_boot_with_rebuilt_sdk_payload(self):
+        self.muxer_patch.stop()
+        source = Path(__file__).with_name("package-auo620-test.sh").read_text()
+        snippet = '    mcopy -o -i "$staged_image@@$boot_offset"'
+        snippet += source.split(snippet, 1)[1].split(
+            '\n    mcopy -o -i "$staged_image@@$boot_offset"', 1)[0]
+        boot = self.output / "install/soc_sg2002_licheervnano_sd/boot.sd"
+        boot.parent.mkdir(parents=True)
+        boot.write_bytes(b"rebuilt kernel and active-high device tree")
+        old = self.output / "old-boot.sd"
+        old.write_bytes(b"old kernel")
+        image = self.output / "test.img"
+        with image.open("wb") as handle:
+            handle.write(b"P" * 512)
+            handle.truncate(512 + 4 * 1024 * 1024)
+        web.subprocess.run(["mformat", "-i", str(image) + "@@512", "-T", "8192", "::"],
+                           check=True, capture_output=True, timeout=5)
+        web.subprocess.run(["mcopy", "-i", str(image) + "@@512", str(old), "::boot.sd"],
+                           check=True, capture_output=True, timeout=5)
+        prefix = (f'sdk="{self.output}"\nwork="{self.output}"\n'
+                  f'staged_image="{image}"\nboot_offset=512\n')
+        result = web.subprocess.run(
+            ["bash", "-c", "set -euo pipefail\n" + prefix + snippet],
+            capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.output / "boot-readback.sd").read_bytes(), boot.read_bytes())
+        with image.open("rb") as handle:
+            self.assertEqual(handle.read(512), b"P" * 512)
+        boot.unlink()
+        result = web.subprocess.run(
+            ["bash", "-c", "set -euo pipefail\n" + prefix + snippet],
+            capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+
     @unittest.skipUnless(shutil.which("mkfs.ext4") and shutil.which("debugfs") and
                          Path("/usr/share/zoneinfo/Asia/Shanghai").is_file(),
                          "ext4 tools and zoneinfo are needed for timezone packaging regression")

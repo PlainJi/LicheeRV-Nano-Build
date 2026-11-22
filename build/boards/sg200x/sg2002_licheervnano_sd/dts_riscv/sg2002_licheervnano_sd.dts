@@ -38,7 +38,7 @@
 #else
 	// for uboot
         reset-gpio = <&porte 0 1>;
-        pwm-gpio = <&porte 2 1>;
+        pwm-gpio = <&porte 2 GPIO_ACTIVE_HIGH>;
 #endif
         /delete-property/ power-ct-gpio;
 
@@ -48,7 +48,7 @@
 #ifndef __UBOOT__
 	// for linux kernel
         reset-gpio = <&porte 0 1>;
-        pwm-gpio = <&porte 2 1>;
+        pwm-gpio = <&porte 2 GPIO_ACTIVE_HIGH>;
 #else
         /delete-property/ reset-gpio;
         /delete-property/ pwm-gpio;

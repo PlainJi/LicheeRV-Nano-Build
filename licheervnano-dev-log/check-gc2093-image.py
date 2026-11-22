@@ -16,7 +16,7 @@ import tempfile
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--base", type=Path, help="Check unchanged geometry and compatible boot.sd")
+    parser.add_argument("--base", type=Path, help="Check unchanged partition geometry")
     parser.add_argument("--authorized-keys", type=Path, required=True)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--extract-web", type=Path)
@@ -96,8 +96,12 @@ def main():
             "/mnt/system/ko/loadsystemko.sh": overlay + "/mnt/system/ko/loadsystemko.sh",
             "/mnt/system/ko/soph_mipi_rx.ko": "osdrv/interdrv/v2/cif/soph_mipi_rx.ko",
             "/mnt/system/ko/soph_mipi_tx.ko": "osdrv/interdrv/v2/vo/soph_mipi_tx.ko",
+            "/mnt/system/ko/soph_vpss.ko": "osdrv/interdrv/v2/vpss/soph_vpss.ko",
             "/opt/auo620-test/sample_dsi": "middleware/v2/sample/mipi_tx/sample_dsi",
+            "/opt/auo620-test/soph_mipi_tx.ko": "osdrv/interdrv/v2/vo/soph_mipi_tx.ko",
+            "/opt/auo620-test/soph_vpss.ko": "osdrv/interdrv/v2/vpss/soph_vpss.ko",
             "/opt/auo620-test/auo620-test.sh": "licheervnano-dev-log/auo620-test.sh",
+            "/opt/auo620-test/README.md": "licheervnano-dev-log/auo620-validation.md",
             "/etc/init.d/S49ntp": "buildroot/output/target/etc/init.d/S49ntp",
             "/etc/ntp.conf": "buildroot/package/ntp/ntpd.etc.conf",
             "/etc/init.d/S50sshd": "buildroot/package/openssh/S50sshd",
@@ -150,7 +154,8 @@ def main():
         for path in ("/opt/gc2093-test/gc2093-photo", "/opt/auo620-test/sample_dsi"):
             elf = subprocess.check_output(["readelf", "-h", "-l", str(dump(path))], text=True)
             assert "RISC-V" in elf and "ELF64" in elf and "INTERP" not in elf, path
-        for path in ("/mnt/system/ko/soph_mipi_rx.ko", "/mnt/system/ko/soph_mipi_tx.ko"):
+        for path in ("/mnt/system/ko/soph_mipi_rx.ko", "/mnt/system/ko/soph_mipi_tx.ko",
+                     "/mnt/system/ko/soph_vpss.ko"):
             assert b"vermagic=5.10.4-tag- preempt mod_unload riscv" in dump(path).read_bytes(), path
 
         libraries = set()
@@ -186,36 +191,27 @@ def main():
             with args.base.open("rb") as handle:
                 assert handle.read(512) == header, "Base partition table changed"
             assert args.base.stat().st_size == image.stat().st_size, "Base geometry changed"
-            boot_files = []
-            for index, source_image in enumerate((args.base, image)):
-                destination = work / ("kernel-" + str(index))
-                subprocess.run([
-                    "mcopy", "-i", str(source_image) + "@@" + str(boot_start * 512),
-                    "::boot.sd", str(destination),
-                ], check=True, capture_output=True)
-                boot_files.append(destination.read_bytes())
-            assert boot_files[0] == boot_files[1], "Compatible boot.sd changed"
             results["base_image"] = {
                 "name": args.base.name, "geometry_matches": True,
-                "boot_sd_sha256": hashlib.sha256(boot_files[0]).hexdigest(),
             }
-            print("BOOT kernel and partition geometry match compatible base", flush=True)
+            print("Partition geometry matches compatible base", flush=True)
 
         for name in (
             "usb.dev", "usb.ncm", "usb.rndis", "rndis.ipv4_address",
-            "usb.rndis.host_mac", "usb.rndis.dev_mac", "fip.bin",
+            "usb.rndis.host_mac", "usb.rndis.dev_mac", "fip.bin", "boot.sd",
         ):
             destination = work / ("boot-" + name)
             subprocess.run([
                 "mcopy", "-i", str(image) + "@@" + str(boot_start * 512),
                 "::" + name, str(destination),
             ], check=True, capture_output=True)
-            source = (sdk / "install/soc_sg2002_licheervnano_sd/fip.bin" if name == "fip.bin"
+            source = (sdk / "install/soc_sg2002_licheervnano_sd" / name if name in ("fip.bin", "boot.sd")
                       else sdk / "build/boards/sg200x/sg2002_licheervnano_sd" / name)
             if source.exists():
                 assert destination.read_bytes() == source.read_bytes(), name
             else:
                 assert destination.stat().st_size == 0, name
+            results["boot/" + name] = {"sha256": hashlib.sha256(destination.read_bytes()).hexdigest()}
             print("BOOT MATCH", name, flush=True)
         subprocess.run([str(host / "sbin/e2fsck"), "-fn", str(rootfs)], env=env, check=True)
         if args.extract_web:

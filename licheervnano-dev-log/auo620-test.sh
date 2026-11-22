@@ -38,7 +38,11 @@ case "$mode" in
         if [ -d /sys/module/soph_mipi_tx ]; then
             rmmod soph_mipi_tx
         fi
-        insmod "$module"
+        if [ "$mode" = install-driver ]; then
+            insmod "$module" test_takeover=1 backlight_active=1
+        else
+            insmod "$module"
+        fi
         echo "Module loaded. Run probe next; a successful load does not verify the screen."
         exit 0
         ;;

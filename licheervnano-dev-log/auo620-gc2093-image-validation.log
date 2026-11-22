@@ -1,0 +1,77 @@
+AUO620 / GC2093 integrated image validation, 2026-11-22
+
+Image:
+  install/soc_sg2002_licheervnano_sd/images/2026-11-22-auo620-gc2093-validated.img
+  Bytes: 1694499328
+  SHA256: 27373ee41d13d0777f07f219f1f35974ce85b8691420f1313627a78529df156c
+  Compatible base: 2026-11-08-06-23-a84002.img
+  Generated packages and audit:
+    install/soc_sg2002_licheervnano_sd/development/auo620-gc2093-validated-20261122/
+    SHA256SUMS, image-audit.json, auo620-test.tar.gz, gc2093-test.tar.gz
+  Built from the screen changes following 3902c3e69; committed after acceptance.
+  Images, transfer packages, public keys and test media are not tracked in Git.
+
+Build:
+  Existing Ubuntu 22.04 build container, host UID/GID.
+  U-Boot rebuilt with KCFLAGS=-DGC2093_EXTERNAL_CLOCK.
+  Linux kernel, device tree and boot.sd rebuilt.
+  Both compiled device trees use pwm-gpio = <0x07 0x02 0x00>:
+    Nano porte bank, pin 2, GPIO_ACTIVE_HIGH.
+  Rebuilt Linux DT bytes verified present in boot.sd:
+    515fa7271fe73400aa6e577dfb957b60d127b4c27992112f0012f7d5ba949542
+  VPSS rebuilt against kernel using base/sys Module.symvers.
+  VO/MIPI rebuilt using base/sys/VPSS Module.symvers.
+  Static RISC-V sample_dsi rebuilt.
+  Final module build passed without unresolved-symbol warnings.
+  Container lacked FFmpeg/Node test tools; existing host binaries/libraries
+  were used through read-only mounts, without installing tools on the host.
+  A mistaken missing Node bind source created an empty /usr/bin/node directory;
+  the user removed it with sudo rmdir and its absence was verified.
+
+Host/package validation:
+  Manufacturer initialization table checked: 18 commands.
+  Two native C driver regressions passed: custom black and BTA timeout.
+  RAW/ISP, recording/control and hardware JPEG mocked regressions passed.
+  All 34 Web/package tests passed without skips, including:
+    Real MP4 decoding, offline HTTP, concurrent startup/poll,
+    public-key ownership/modes, UTC+8 and rebuilt boot payload replacement.
+  Shell syntax and git diff --check passed.
+  Packaged file readback, module vermagic and static RISC-V ELF checks passed.
+  Rebuilt boot.sd/FIP and USB boot markers matched SDK source artifacts.
+  Rootfs e2fsck -fn passed; partition geometry and image size unchanged.
+  Asia/Shanghai timezone, SSH 0700/0600/root ownership and public keys verified.
+  RISC-V Python/FFmpeg/NTP/SSH dependency closure: 30 programs/libraries.
+  All generated SHA256SUMS entries passed.
+  All 31 audited application/config/module files and 30 runtime files
+  matched board SHA256 exactly after deployment (61 total).
+
+Board validation:
+  Hardware wiring/power unchanged, explicitly confirmed by the user.
+  User approved a brief camera-service pause for exact image-driver loading.
+  Only MIPI/VO/VPSS reloaded; no reboot, force-unload or sensor-clock/reset change.
+  Existing manual exposure/gains and sharpen/presharpen/YNR settings restored.
+  Image-matched modules persisted in /mnt/system/ko and /opt/auo620-test:
+    soph_vpss.ko:
+      cb3056b4b5eaaa0590f8c55e58f0a4030e52a90574cabe567f230d8f29c1949c
+    soph_mipi_tx.ko:
+      9874d10d53d7166b2bbb990cf82b682b272d0d8831547af17f48eede6ade11dc
+    sample_dsi:
+      17ded75cd628e995f38d025ead3534e9ec788e3b3c50342b881c7353dd464240
+  Bars 30 seconds; red/green/blue 15 seconds each; black 45 seconds.
+  All commands exited 0; user visually confirmed complete bars, RGB/black
+  and backlight shutdown. Final logical backlight readback: 0.
+  Simultaneous camera recording and JPEG:
+    MP4: 142 frames, 29.991143 fps, no warning, complete decode passed.
+    JPEG: 0.369399 seconds total, 0.134079 seconds capture, decode passed.
+    Test MP4/JPEG deleted through the API; no media backups retained.
+  Final capture status: connected/online, 4977 frames, 29.991275 fps, gaps 0.
+  external_sensor_clock=Y and skip_sensor_reset=Y retained.
+  No screen test or media-validation helper left running.
+
+Limits:
+  No SD card write this task; rebuilt kernel/FIP have not been cold-booted
+  from the new image. Live verification used the running compatible kernel
+  and the exact image-matched application/config/module/runtime payloads.
+  Panel ID/BTA still times out; no verified panel ID or model identification.
+  Screen test remains manual and does not display camera frames on the LCD.
+  Touch, optical refresh rate, backlight current and long-term stability untested.

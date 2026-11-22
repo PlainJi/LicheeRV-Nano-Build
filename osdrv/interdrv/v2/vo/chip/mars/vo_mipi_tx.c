@@ -4,6 +4,7 @@
 #include <linux/module.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/of_gpio.h>
+#include <linux/of_address.h>
 #include <linux/platform_device.h>
 #include <linux/proc_fs.h>
 #include <linux/slab.h>
@@ -70,6 +71,12 @@ static int n_gpio_para;
 module_param_array(gpio, int, &n_gpio_para, 0664);
 
 static int smooth;
+static bool test_takeover;
+module_param(test_takeover, bool, 0444);
+MODULE_PARM_DESC(test_takeover, "Take over boot display timing for explicit panel tests");
+static int backlight_active = -1;
+module_param(backlight_active, int, 0444);
+MODULE_PARM_DESC(backlight_active, "Backlight active level override (0/1), default device tree");
 
 static int debug = 1;
 
@@ -79,7 +86,8 @@ static ssize_t backlight_gpio_show(struct device *dev, struct device_attribute *
 
 	if (smooth || !gpio_is_valid(tdev->pwm_pin))
 		return -ENODEV;
-	return scnprintf(buf, PAGE_SIZE, "%d\n", gpio_get_value_cansleep(tdev->pwm_pin));
+	return scnprintf(buf, PAGE_SIZE, "%d\n",
+			 gpio_get_value_cansleep(tdev->pwm_pin) == tdev->pwm_pin_active);
 }
 
 static ssize_t backlight_gpio_store(struct device *dev, struct device_attribute *attr,
@@ -94,7 +102,7 @@ static ssize_t backlight_gpio_store(struct device *dev, struct device_attribute 
 	ret = kstrtobool(buf, &level);
 	if (ret)
 		return ret;
-	gpio_set_value_cansleep(tdev->pwm_pin, level);
+	gpio_set_value_cansleep(tdev->pwm_pin, level ? tdev->pwm_pin_active : !tdev->pwm_pin_active);
 	return count;
 }
 
@@ -345,6 +353,8 @@ static void mipi_tx_disable(void)
 		usleep_range(1000, 2000);
 		ret = sclr_dsi_chk_mode_done(SCLR_DSI_MODE_IDLE);
 	} while ((ret != 0) && (count++ < 20));
+	if (test_takeover)
+		sclr_disp_tgen_enable(false);
 }
 
 static long mipi_tx_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
@@ -469,7 +479,7 @@ static long mipi_tx_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 		memcpy(&get_cmd_info_tmp, &get_cmd_info, sizeof(get_cmd_info));
 		// get_cmd_info.get_data is ptr from user space
 		// it cannot be used directly in driver in riscv
-		get_cmd_info.get_data = kmalloc(get_cmd_info.get_data_size, GFP_KERNEL);
+		get_cmd_info.get_data = kzalloc(get_cmd_info.get_data_size, GFP_KERNEL);
 		if (get_cmd_info.get_data == NULL) {
 			CVI_VIP_MIPI_TX_ERR("kmalloc failed.\n");
 			rc = -ENOMEM;
@@ -597,6 +607,45 @@ static int _device_register(struct cvi_vip_mipi_tx_dev *tdev)
 	return rc;
 }
 
+static int takeover_backlight_pinmux(struct platform_device *pdev)
+{
+	struct of_phandle_args args;
+	struct device_node *controller;
+	struct resource resource;
+	void __iomem *pinmux;
+	u32 value;
+	int ret;
+
+	if (n_gpio_para)
+		return -EINVAL;
+	ret = of_parse_phandle_with_args(pdev->dev.of_node, "pwm-gpio", "#gpio-cells", 0, &args);
+	if (ret)
+		return ret;
+	controller = of_get_parent(args.np);
+	ret = controller ? of_address_to_resource(controller, 0, &resource) : -EINVAL;
+	of_node_put(controller);
+	of_node_put(args.np);
+	if (ret || args.args_count < 1 || args.args[0] != 2 || resource.start != 0x05021000) {
+		dev_err(&pdev->dev, "Test GPIO backlight takeover requires Nano PWR_GPIO2\n");
+		return -EINVAL;
+	}
+
+	/* Nano boot backlight uses PWM10; explicit tests own the same pad as GPIO. */
+	pinmux = ioremap(0x030010AC, 4);
+	if (!pinmux)
+		return -ENOMEM;
+	value = ioread32(pinmux);
+	if ((value & 7) != 0 && (value & 7) != 4) {
+		dev_err(&pdev->dev, "Backlight pad is not in GPIO/PWM10 mode\n");
+		ret = -EBUSY;
+	} else {
+		iowrite32(value & ~7U, pinmux);
+		ret = (ioread32(pinmux) & 7) ? -EIO : 0;
+	}
+	iounmap(pinmux);
+	return ret;
+}
+
 static int _init_resources(struct platform_device *pdev)
 {
 	int rc = 0;
@@ -660,8 +709,20 @@ static int _init_resources(struct platform_device *pdev)
 					 "power-ct-gpio", 0, &flags);
 		tdev->power_ct_pin_active = (flags & OF_GPIO_ACTIVE_LOW) ? 0 : 1;
 	}
+	if (backlight_active >= 0)
+		tdev->pwm_pin_active = backlight_active;
+	if (test_takeover) {
+		rc = takeover_backlight_pinmux(pdev);
+		if (rc)
+			return rc;
+	}
 
 	smooth = sclr_disp_check_tgen_enable();
+	if (smooth && test_takeover) {
+		mipi_tx_disable();
+		smooth = 0;
+		dev_info(&pdev->dev, "Taking over boot display for explicit panel test\n");
+	}
 	if (!smooth) {
 		if (gpio_is_valid(tdev->reset_pin)) {
 			flags = GPIOF_DIR_OUT | (tdev->reset_pin_active ? GPIOF_INIT_HIGH : GPIOF_INIT_LOW);
@@ -676,7 +737,9 @@ static int _init_resources(struct platform_device *pdev)
 		}
 
 		if (gpio_is_valid(tdev->pwm_pin)) {
-			flags = GPIOF_DIR_OUT | (tdev->pwm_pin_active ? GPIOF_INIT_HIGH : GPIOF_INIT_LOW);
+			int initial_level = test_takeover ? !tdev->pwm_pin_active : tdev->pwm_pin_active;
+
+			flags = GPIOF_DIR_OUT | (initial_level ? GPIOF_INIT_HIGH : GPIOF_INIT_LOW);
 			rc = devm_gpio_request_one(&pdev->dev, tdev->pwm_pin, flags, "cvi_pwm");
 			if (rc) {
 				tdev->pwm_pin = -EINVAL;
@@ -758,6 +821,9 @@ static int cvi_mipi_tx_probe(struct platform_device *pdev)
 	int rc = 0;
 	struct cvi_vip_mipi_tx_dev *tdev;
 
+	if (backlight_active < -1 || backlight_active > 1)
+		return -EINVAL;
+
 	/* allocate main structure */
 	tdev = devm_kzalloc(&pdev->dev, sizeof(*tdev), GFP_KERNEL);
 	if (!tdev)
@@ -767,7 +833,9 @@ static int cvi_mipi_tx_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, tdev);
 	tdev->dev = &pdev->dev;
 
-	_init_resources(pdev);
+	rc = _init_resources(pdev);
+	if (rc)
+		return rc;
 	rc = devm_device_add_group(tdev->dev, &mipi_tx_attribute_group);
 	if (rc)
 		return rc;
