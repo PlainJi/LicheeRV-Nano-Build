@@ -30,3 +30,31 @@ Development and validation records:
 [overview](../../licheervnano-dev-log/README.md),
 [screen](../../licheervnano-dev-log/auo620-validation.md),
 [camera](../../licheervnano-dev-log/gc2093-validation.md).
+
+## Camera selection
+
+The backend supports the existing externally clocked GC2093 module and the
+official Sipeed OS04A10 connected directly through the 22-pin FPC. Build it with
+`bash demo/licheervnano/build-camera-web.sh` in the Ubuntu 22.04 build container.
+The `/opt/gc2093-test/` installation path is retained for compatibility.
+
+After powering off to replace a camera, select its profile on the board:
+
+```sh
+/opt/gc2093-test/camera-select os04a10
+# For the original GC2093 module:
+/opt/gc2093-test/camera-select gc2093
+```
+
+Selection is stored in `/etc/camera-model` and applied on boot. Do not hot-plug
+the FPC. Selection is explicit: automatic probing does not switch RESET or
+clock configurations. The Web page displays the selected model and matching
+gain limits; an incorrect/unavailable sensor produces an offline error.
+
+OS04A10 uses four CSI data lanes and the module oscillator; only this profile
+allows the SDK's sensor RESET sequence. GC2093 retains its clock/RESET
+protection. The OS04A10 input is hardware-scaled to the existing 1920x1080 Web,
+recording and JPEG format. The stock OS04A10 register set on this module
+delivers about 24 fps, so H.264 timing and both MP4 muxers use 24 fps;
+GC2093 remains at 30 fps. Separate optional tuning files avoid applying
+GC2093 tuning to OS04A10.

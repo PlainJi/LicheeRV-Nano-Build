@@ -60,6 +60,7 @@ class RecordingMuxer:
     exit_code = 0
 
     def __init__(self, args, **options):
+        self.arguments = args
         if args[args.index("-c:v") + 1] != "copy":
             raise AssertionError("Recording must not re-encode video")
         fd, = options["pass_fds"]
@@ -116,6 +117,26 @@ class WebTests(unittest.TestCase):
         self.assertEqual(web.read_box(io.BytesIO(box)), (b"moof", box))
         with self.assertRaises(ValueError):
             web.read_box(io.BytesIO(struct.pack(">I4s", 0, b"mdat")))
+
+    def test_camera_profiles_validate_config_and_sensor_specific_controls(self):
+        directory = Path(__file__).resolve().parent
+        for model in ("gc2093", "os04a10"):
+            self.assertEqual(web.camera_model(directory / f"{model}-photo.ini"), model)
+        config = self.output / "invalid.ini"
+        config.write_text("[sensor]\nname=unknown\n")
+        with self.assertRaises(ValueError):
+            web.camera_model(config)
+        self.assertEqual(web.isp_command(
+            {"command": "manual", "values": [8000, 68200, 16373, 1024]}, "os04a10"),
+            "manual 8000 68200 16373 1024")
+        for values in ([8000, 68201, 1024, 1024], [8000, 1024, 16374, 1024]):
+            with self.assertRaises(ValueError):
+                web.isp_command({"command": "manual", "values": values}, "os04a10")
+        self.camera.model = "os04a10"
+        self.assertEqual(self.camera.status()["sensor"]["model"], "OS04A10")
+        self.camera.start_record()
+        arguments = self.camera.record["muxer"].arguments
+        self.assertEqual(arguments[arguments.index("-framerate") + 1], "24")
 
     def test_isp_requests_and_status(self):
         self.assertEqual(web.isp_command({"command": "manual", "values": [33000, 4096, 1024, 1024]}),

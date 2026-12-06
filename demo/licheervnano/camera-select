@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+model=${1:?Usage: camera-select gc2093|os04a10}
+case "$model" in
+    gc2093|os04a10) ;;
+    *) echo "Unsupported camera model: $model" >&2; exit 1 ;;
+esac
+config="/opt/gc2093-test/$model-photo.ini"
+test -r "$config"
+/etc/init.d/S99gc2093-web stop
+/bin/sh /opt/gc2093-test/camera-setup "$model"
+umask 077
+temporary=$(mktemp /etc/.camera-model.XXXXXX)
+trap 'rm -f "$temporary"' EXIT
+printf '%s\n' "$model" > "$temporary"
+mv "$temporary" /etc/camera-model
+cp "$config" /mnt/data/sensor_cfg.ini
+/etc/init.d/S99gc2093-web start
+echo "Selected $model; check camera status at http://192.168.2.9:8080/"

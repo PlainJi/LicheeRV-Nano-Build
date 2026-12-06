@@ -7,7 +7,9 @@ insmod /mnt/system/ko/soph_sys.ko
 insmod /mnt/system/ko/soph_base.ko
 insmod /mnt/system/ko/soph_rtos_cmdqu.ko
 insmod /mnt/system/ko/soph_fast_image.ko
-if [ -r /etc/gc2093-photo.ini ]; then
+if [ -r /etc/camera-model ] && [ "$(cat /etc/camera-model)" = os04a10 ]; then
+	insmod /mnt/system/ko/soph_mipi_rx.ko external_sensor_clock=1 skip_sensor_reset=0
+elif [ -r /etc/gc2093-photo.ini ]; then
 	insmod /mnt/system/ko/soph_mipi_rx.ko external_sensor_clock=1 skip_sensor_reset=1
 else
 	insmod /mnt/system/ko/soph_mipi_rx.ko

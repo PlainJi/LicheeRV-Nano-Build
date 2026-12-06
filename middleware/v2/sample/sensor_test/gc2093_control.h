@@ -1,6 +1,17 @@
 #ifndef GC2093_CONTROL_H
 #define GC2093_CONTROL_H
 
+static unsigned long camera_again_max = 74976, camera_dgain_max = 10240;
+static unsigned int camera_output_fps = 30;
+
+static void camera_control_profile(int os04a10)
+{
+	camera_again_max = os04a10 ? 68200 : 74976;
+	camera_dgain_max = os04a10 ? 16373 : 10240;
+	/* Stock OS04A10 timing on the Sipeed oscillator-equipped module is 24 fps. */
+	camera_output_fps = os04a10 ? 24 : 30;
+}
+
 #ifndef GC2093_CONTROL_PATH
 #define GC2093_CONTROL_PATH "/run/gc2093-control.sock"
 #endif
@@ -141,11 +152,12 @@ static int gc2093_control_command(char *command, char *reply, size_t size)
 
 		if (count == 5 &&
 			(gc2093_control_number(args[1], 10, 33000, &values[0]) ||
-			gc2093_control_number(args[2], 1024, 74976, &values[1]) ||
-			gc2093_control_number(args[3], 1024, 10240, &values[2]) ||
+			gc2093_control_number(args[2], 1024, camera_again_max, &values[1]) ||
+			gc2093_control_number(args[3], 1024, camera_dgain_max, &values[2]) ||
 			gc2093_control_number(args[4], 1024, 32767, &values[3]))) {
-			snprintf(reply, size, "ERR ranges: US=10..33000 AGAIN=1024..74976 "
-				"DGAIN=1024..10240 ISPDGAIN=1024..32767; gains use 1024=1x");
+			snprintf(reply, size, "ERR ranges: US=10..33000 AGAIN=1024..%lu "
+				"DGAIN=1024..%lu ISPDGAIN=1024..32767; gains use 1024=1x",
+				camera_again_max, camera_dgain_max);
 			return 0;
 		}
 		if (gc2093_sdk_check(CVI_ISP_GetExposureAttr(0, &old), "ISP control get exposure") != CVI_SUCCESS)

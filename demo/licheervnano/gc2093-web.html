@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GC2093 相机</title>
+<title>相机控制台</title>
 <style>
 :root{color-scheme:dark;font:15px system-ui,sans-serif;background:#10151d;color:#e5eaf2}
 body{max-width:1440px;margin:auto;padding:20px}h1{font-size:24px;margin:0}h2{font-size:17px;margin:0 0 16px}
@@ -61,7 +61,7 @@ dialog::backdrop{background:#000a}.image-tools{margin-bottom:12px;font-size:12px
 @media(min-width:1001px) and (max-width:1120px){#ispPanel{gap:2px;padding-bottom:8px}#reset{padding:3px}#ispPanel .actions button{font-size:12px;padding:4px}.slider-heading{font-size:11px;line-height:12px}input[type=range]{height:10px;margin-top:1px}output{font-size:11px}}
 @media(max-width:760px){body{padding:12px}#ispPanel .actions button{font-size:12px}.file-heading{align-items:flex-start}dialog{padding:10px}.image-tools{gap:6px}}
 </style>
-<header><h1>GC2093 相机控制台</h1></header>
+<header><h1 id="cameraTitle">相机控制台</h1></header>
 <div class="layout">
 <main>
 <section class="panel" id="previewPanel">
@@ -192,6 +192,12 @@ async function refresh() {
   const sequence = ++refreshSequence, result = await api("/api/status");
   if (sequence !== refreshSequence) return result;
   latest = result;
+  if (latest.sensor) {
+    $("cameraTitle").textContent = `${latest.sensor.model} 相机控制台`;
+    document.title = `${latest.sensor.model} 相机`;
+    $("again").max = latest.sensor.again_max;
+    $("dgain").max = latest.sensor.dgain_max;
+  }
   const online = latest.connected !== false;
   $("cameraState").hidden = online;
   for (const name of [...sliders, "reset"]) $(name).disabled = !online;

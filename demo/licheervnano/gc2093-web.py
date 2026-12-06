@@ -3,6 +3,7 @@
 
 import argparse
 from collections import deque
+import configparser
 from datetime import datetime, timedelta, timezone
 import errno
 import hmac
@@ -37,6 +38,24 @@ MEDIA_NAME = re.compile(
     rf"photo-{MEDIA_STAMP}\.jpg|video-{MEDIA_STAMP}\.(?:mp4|h264))"
 )
 MEDIA_TIMEZONE = timezone(timedelta(hours=8))
+CAMERA_PROFILES = {
+    "gc2093": {"model": "GC2093", "again_max": 74976, "dgain_max": 10240, "fps": 30},
+    "os04a10": {"model": "OS04A10", "again_max": 68200, "dgain_max": 16373, "fps": 24},
+}
+
+
+def camera_model(config):
+    ini = configparser.ConfigParser()
+    with Path(config).open() as source:
+        ini.read_file(source)
+    sensors = {
+        "GCORE_GC2093_MIPI_2M_30FPS_10BIT": "gc2093",
+        "OV_OS04A10_MIPI_4M_1440P_30FPS_12BIT": "os04a10",
+    }
+    name = ini.get("sensor", "name")
+    if name not in sensors:
+        raise ValueError("Unsupported camera sensor: " + name)
+    return sensors[name]
 
 
 class MediaDeletionError(OSError):
@@ -182,13 +201,14 @@ def parse_isp(text):
     return result
 
 
-def isp_command(body):
+def isp_command(body, model="gc2093"):
     if not isinstance(body, dict) or set(body) - {"command", "values"}:
         raise ValueError("Invalid ISP request")
     command, values = body.get("command"), body.get("values", [])
     ranges = {
         "status": [], "auto": [], "reset": [],
-        "manual": [(10, 33000), (1024, 74976), (1024, 10240), (1024, 32767)],
+        "manual": [(10, 33000), (1024, CAMERA_PROFILES[model]["again_max"]),
+                   (1024, CAMERA_PROFILES[model]["dgain_max"]), (1024, 32767)],
         "sharpen": [(0, 255)], "presharpen": [(0, 255)], "ynr": [(0, 255)],
     }
     if not isinstance(command, str) or command not in ranges or not isinstance(values, list):
@@ -203,8 +223,9 @@ def isp_command(body):
 
 
 class Camera:
-    def __init__(self, program, config, output, ffmpeg="ffmpeg"):
+    def __init__(self, program, config, output, ffmpeg="ffmpeg", model="gc2093"):
         self.program, self.config, self.output = str(program), str(config), Path(output)
+        self.model = model
         self.ffmpeg = ffmpeg
         self.condition = threading.Condition(threading.RLock())
         self.control_lock = threading.Lock()
@@ -262,7 +283,8 @@ class Camera:
                 self.ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostdin",
                 "-fflags", "+genpts",
                 "-probesize", "32768", "-analyzeduration", "0",
-                "-framerate", "30", "-raw_packet_size", "256", "-f", "h264", "-i", "pipe:0",
+                "-framerate", str(CAMERA_PROFILES[self.model]["fps"]),
+                "-raw_packet_size", "256", "-f", "h264", "-i", "pipe:0",
                 "-map", "0:v:0", "-c:v", "copy", "-an",
                 "-movflags", "empty_moov+default_base_moof+frag_every_frame+skip_trailer",
                 "-video_track_timescale", "90000",
@@ -458,6 +480,7 @@ class Camera:
         with self.condition:
             record = self.record or self.saving_record
             result = {
+                "sensor": CAMERA_PROFILES[self.model],
                 "connected": False, "state": "starting", "error": None, "isp": None,
                 "frames": self.frames, "gaps": self.gaps, "codec": self.codec,
                 "fps": ((self.frames - 1) * 1e6 / (self.last_pts - self.first_pts)
@@ -504,7 +527,8 @@ class Camera:
                 muxer = subprocess.Popen([
                     self.ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostdin", "-y",
                     "-fflags", "+genpts", "-probesize", "32768", "-analyzeduration", "0",
-                    "-framerate", "30", "-raw_packet_size", "256", "-f", "h264", "-i", "pipe:0",
+                    "-framerate", str(CAMERA_PROFILES[self.model]["fps"]),
+                    "-raw_packet_size", "256", "-f", "h264", "-i", "pipe:0",
                     "-map", "0:v:0", "-c:v", "copy", "-an", "-video_track_timescale", "90000",
                     "-f", "mp4", f"/proc/self/fd/{handle.fileno()}",
                 ], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -890,7 +914,7 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/isp":
                 with camera.condition:
                     camera._healthy()
-                self._json(200, {"message": camera.control(isp_command(body))})
+                self._json(200, {"message": camera.control(isp_command(body, camera.model))})
             elif route == "/api/files/delete":
                 self._json(200, camera.delete_files(body))
             elif body:
@@ -1014,7 +1038,11 @@ def main():
     stop = threading.Event()
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, lambda *_: stop.set())
-    camera = Camera(args.program, args.config, args.output)
+    try:
+        model = camera_model(args.config)
+    except (OSError, ValueError, configparser.Error) as error:
+        parser.error(str(error))
+    camera = Camera(args.program, args.config, args.output, model=model)
     camera.output.mkdir(mode=0o700, parents=True, exist_ok=True)
     token = None if args.no_auth else secrets.token_urlsafe(24)
     server = CameraHTTPServer((args.bind, args.port), camera, token, args.allow_host)

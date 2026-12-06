@@ -38,7 +38,12 @@ then
 	then
 		cp /boot/console_handler.sh /etc/console_handler.sh
 	fi
-	if [ -r /etc/gc2093-photo.ini ]; then
+	if [ -r /etc/camera-model ] && [ "$(cat /etc/camera-model)" = os04a10 ]; then
+		cp /opt/gc2093-test/os04a10-photo.ini /mnt/data/sensor_cfg.ini
+		devmem 0x0300116C 32 0x3
+		devmem 0x0300118C 32 0x3
+		echo -n " Sipeed OS04A10 four-lane CSI, module clock "
+	elif [ -r /etc/gc2093-photo.ini ]; then
 		cp /etc/gc2093-photo.ini /mnt/data/sensor_cfg.ini
 		direction=$(devmem 0x03022004 32)
 		devmem 0x03022004 32 "$((direction & ~(1 << 10)))"

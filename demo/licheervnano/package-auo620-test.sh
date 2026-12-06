@@ -195,6 +195,7 @@ if [[ "$camera" == 1 ]]; then
     python3 "$sdk/demo/licheervnano/check-gc2093-video.py"
     python3 "$sdk/demo/licheervnano/check-gc2093-snapshot.py"
     python3 "$sdk/demo/licheervnano/check-gc2093-web.py"
+    python3 "$sdk/demo/licheervnano/check-camera-profiles.py"
     rx_module="$sdk/osdrv/interdrv/v2/cif/soph_mipi_rx.ko"
     test "$original_version" = "$(strings "$rx_module" | grep '^vermagic=')"
     grep -q -- '-DGC2093_EXTERNAL_CLOCK' "$sdk/u-boot-2021.10/build/sg2002_licheervnano_sd/board/cvitek/mars/.board.o.cmd"
@@ -210,11 +211,14 @@ if [[ "$camera" == 1 ]]; then
     cp "$sdk/demo/licheervnano/gc2093-web.html" "$package_dir/gc2093-test/"
     cp "$sdk/demo/licheervnano/gc2093-web-start" "$package_dir/gc2093-test/"
     cp "$sdk/demo/licheervnano/gc2093-raw-preview.py" "$package_dir/gc2093-test/"
+    cp "$sdk/demo/licheervnano/os04a10-photo.ini" "$package_dir/gc2093-test/"
+    cp "$sdk/demo/licheervnano/camera-setup" "$package_dir/gc2093-test/"
+    cp "$sdk/demo/licheervnano/camera-select" "$package_dir/gc2093-test/"
     cp "$sdk/licheervnano-dev-log/gc2093-validation.md" "$package_dir/gc2093-test/README.md"
     if ! debugfs -R 'stat /opt/gc2093-test' "$rootfs" 2>&1 | grep -F 'Type: directory' >/dev/null; then
         debugfs -w -R 'mkdir /opt/gc2093-test' "$rootfs"
     fi
-    for name in gc2093-photo soph_mipi_rx.ko gc2093-photo.ini gc2093-photo.sh gc2093-video.sh gc2093-ctl.sh gc2093-web.py gc2093-web.html gc2093-web-start gc2093-raw-preview.py README.md; do
+    for name in gc2093-photo soph_mipi_rx.ko gc2093-photo.ini gc2093-photo.sh gc2093-video.sh gc2093-ctl.sh gc2093-web.py gc2093-web.html gc2093-web-start gc2093-raw-preview.py os04a10-photo.ini camera-setup camera-select README.md; do
         debugfs -w -R "rm /opt/gc2093-test/$name" "$rootfs"
         debugfs -w -R "write $package_dir/gc2093-test/$name /opt/gc2093-test/$name" "$rootfs"
         debugfs -R "dump /opt/gc2093-test/$name $work/readback" "$rootfs"
@@ -223,6 +227,8 @@ if [[ "$camera" == 1 ]]; then
     done
     debugfs -w -R 'set_inode_field /opt/gc2093-test/gc2093-photo mode 0100755' "$rootfs"
     debugfs -w -R 'set_inode_field /opt/gc2093-test/gc2093-web-start mode 0100755' "$rootfs"
+    debugfs -w -R 'set_inode_field /opt/gc2093-test/camera-setup mode 0100755' "$rootfs"
+    debugfs -w -R 'set_inode_field /opt/gc2093-test/camera-select mode 0100755' "$rootfs"
     debugfs -w -R 'rm /mnt/system/ko/soph_mipi_rx.ko' "$rootfs"
     debugfs -w -R "write $rx_module /mnt/system/ko/soph_mipi_rx.ko" "$rootfs"
     debugfs -R "dump /mnt/system/ko/soph_mipi_rx.ko $work/rx-readback" "$rootfs"

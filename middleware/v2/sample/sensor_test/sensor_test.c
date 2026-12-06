@@ -51,8 +51,14 @@ static bool gc2093_sharpen_changed;
 static bool gc2093_ynr_changed;
 static volatile sig_atomic_t gc2093_photo_stop;
 static bool gc2093_vpss_ready;
+static SIZE_S camera_input_size = {1920, 1080};
 static int gc2093_vpss_start(void);
 static int gc2093_camera_stop(void);
+static int gc2093_flag_enabled(const char *path);
+static void camera_control_profile(int os04a10);
+static unsigned int camera_output_fps;
+
+#include "camera_sensor_profile.h"
 
 static int sys_vi_init(void)
 {
@@ -78,13 +84,16 @@ static int sys_vi_init(void)
 		if (gc2093_photo_mode)
 			return CVI_FAILURE;
 	}
-	if (gc2093_photo_mode && (stIniCfg.devNum != 1 ||
-		stIniCfg.enSnsType[0] != GCORE_GC2093_MIPI_2M_30FPS_10BIT ||
-		stIniCfg.enWDRMode[0] != WDR_MODE_NONE || stIniCfg.stMclkAttr[0].bMclkEn ||
-		stIniCfg.u8HwSync[0] || stIniCfg.s16SwitchGpio[0] >= 0 ||
-		stIniCfg.s32SnsI2cAddr[0] != 55 || stIniCfg.MipiDev[0] != 0)) {
-		fprintf(stderr, "GC2093 photo requires one linear sensor, no MCLK, no GPIO switching or HW sync.\n");
-		return CVI_FAILURE;
+	if (gc2093_photo_mode) {
+		if (camera_sensor_config(&stIniCfg,
+			gc2093_flag_enabled("/sys/module/soph_mipi_rx/parameters/external_sensor_clock"),
+			gc2093_flag_enabled("/sys/module/soph_mipi_rx/parameters/skip_sensor_reset")) != 0)
+			return CVI_FAILURE;
+		const char *tuning = stIniCfg.enSnsType[0] == OV_OS04A10_MIPI_4M_1440P_30FPS_12BIT ?
+			"/opt/gc2093-test/os04a10-tuning.bin" : "/opt/gc2093-test/gc2093-tuning.bin";
+		camera_control_profile(stIniCfg.enSnsType[0] == OV_OS04A10_MIPI_4M_1440P_30FPS_12BIT);
+		if (CVI_BIN_SetBinName(WDR_MODE_NONE, tuning) != CVI_SUCCESS)
+			return CVI_FAILURE;
 	}
 
 	//Set sensor number
@@ -119,6 +128,7 @@ static int sys_vi_init(void)
 		CVI_TRACE_LOG(CVI_DBG_ERR, "SAMPLE_COMM_SYS_GetPicSize failed with %#x\n", s32Ret);
 		return s32Ret;
 	}
+	camera_input_size = stSize;
 
 	/************************************************
 	 * step3:  Init modules
@@ -249,10 +259,15 @@ static int gc2093_flag_enabled(const char *path)
 	int value;
 
 	if (!input)
-		return 0;
+		return -1;
 	value = fgetc(input);
 	fclose(input);
-	return value == 'Y' || value == '1';
+	if (value == 'Y' || value == '1')
+		return 1;
+	if (value == 'N' || value == '0')
+		return 0;
+	fprintf(stderr, "Invalid camera driver parameter: %s\n", path);
+	return -1;
 }
 
 static void gc2093_diagnostics(void)
@@ -363,8 +378,8 @@ static int gc2093_vpss_start(void)
 	group.stFrameRate.s32SrcFrameRate = -1;
 	group.stFrameRate.s32DstFrameRate = -1;
 	group.enPixelFormat = PIXEL_FORMAT_NV21;
-	group.u32MaxW = 1920;
-	group.u32MaxH = 1080;
+	group.u32MaxW = camera_input_size.u32Width;
+	group.u32MaxH = camera_input_size.u32Height;
 	group.u8VpssDev = 0;
 	channels[0].u32Width = 1920;
 	channels[0].u32Height = 1080;
@@ -600,10 +615,10 @@ static int gc2093_record(const char *path, unsigned int seconds)
 	attributes.stVencAttr.bEsBufQueueEn = CVI_TRUE;
 	attributes.stVencAttr.bIsoSendFrmEn = CVI_TRUE;
 	attributes.stRcAttr.enRcMode = VENC_RC_MODE_H264CBR;
-	attributes.stRcAttr.stH264Cbr.u32Gop = 30;
+	attributes.stRcAttr.stH264Cbr.u32Gop = camera_output_fps;
 	attributes.stRcAttr.stH264Cbr.u32StatTime = 1;
-	attributes.stRcAttr.stH264Cbr.u32SrcFrameRate = 30;
-	attributes.stRcAttr.stH264Cbr.fr32DstFrameRate = 30;
+	attributes.stRcAttr.stH264Cbr.u32SrcFrameRate = camera_output_fps;
+	attributes.stRcAttr.stH264Cbr.fr32DstFrameRate = camera_output_fps;
 	attributes.stRcAttr.stH264Cbr.u32BitRate = 8192;
 	attributes.stGopAttr.enGopMode = VENC_GOPMODE_NORMALP;
 	attributes.stGopAttr.stNormalP.s32IPQpDelta = 2;
@@ -615,7 +630,7 @@ static int gc2093_record(const char *path, unsigned int seconds)
 	vui.stVuiTimeInfo.timing_info_present_flag = 1;
 	vui.stVuiTimeInfo.fixed_frame_rate_flag = 1;
 	vui.stVuiTimeInfo.num_units_in_tick = 1;
-	vui.stVuiTimeInfo.time_scale = 60;
+	vui.stVuiTimeInfo.time_scale = camera_output_fps * 2;
 	if (gc2093_sdk_check(CVI_VENC_SetH264Vui(0, &vui), "VENC SetH264Vui") != CVI_SUCCESS)
 		goto cleanup;
 	encoder_fd = CVI_VENC_GetFd(0);
@@ -799,8 +814,9 @@ cleanup:
 			", PTS fps=%.3f, delivery fps=%.3f, gaps>50ms=%u%s\n",
 			path, frames, bytes, pts_fps, delivery_fps, gaps,
 			gc2093_photo_stop ? " (stopped by signal)" : "");
-		if (frames > 1 && (pts_fps < 29.5 || delivery_fps < 29.5 || gaps))
-			fprintf(stderr, "Recording saved, but full 30fps was not achieved.\n");
+		if (frames > 1 && (pts_fps < camera_output_fps - 0.5 ||
+			delivery_fps < camera_output_fps - 0.5 || gaps))
+			fprintf(stderr, "Recording saved, but full %ufps was not achieved.\n", camera_output_fps);
 	}
 	return result;
 }
@@ -902,11 +918,6 @@ static int gc2093_photo(const char *config, const char *path)
 		fprintf(stderr, "Run as root with a readable config and a new output path.\n");
 		return EXIT_FAILURE;
 	}
-	if (!gc2093_flag_enabled("/sys/module/soph_mipi_rx/parameters/external_sensor_clock") ||
-		!gc2093_flag_enabled("/sys/module/soph_mipi_rx/parameters/skip_sensor_reset")) {
-		fprintf(stderr, "Matching camera image required: external_sensor_clock=1 and skip_sensor_reset=1.\n");
-		return EXIT_FAILURE;
-	}
 	lock_fd = open("/tmp/gc2093-photo.lock", O_CREAT | O_RDWR, 0600);
 	if (lock_fd < 0)
 		return EXIT_FAILURE;
@@ -918,8 +929,6 @@ static int gc2093_photo(const char *config, const char *path)
 	gc2093_photo_mode = true;
 	signal(SIGINT, gc2093_photo_signal);
 	signal(SIGTERM, gc2093_photo_signal);
-	if (CVI_BIN_SetBinName(WDR_MODE_NONE, "/opt/gc2093-test/gc2093-tuning.bin") != CVI_SUCCESS)
-		goto unlock;
 	if (SAMPLE_COMM_SNS_SetIniPath(config) != CVI_SUCCESS || sys_vi_init() != CVI_SUCCESS)
 		goto unlock;
 	signal(SIGINT, gc2093_photo_signal);

@@ -6,5 +6,15 @@ exec >/run/gc2093-web.log 2>&1
 export PATH="$PATH:/sbin:/bin"
 cd /opt/gc2093-test
 
+model=gc2093
+if [ -r /etc/camera-model ]; then
+    model=$(cat /etc/camera-model)
+fi
+case "$model" in
+    gc2093|os04a10) ;;
+    *) echo "Unsupported camera model: $model" >&2; exit 1 ;;
+esac
+/bin/sh /opt/gc2093-test/camera-setup "$model"
 exec /usr/bin/python3 -u /opt/gc2093-test/gc2093-web.py \
-    --bind 0.0.0.0 --port 8080 --allow-host 10.20.60.73:8080 --no-auth
+    --bind 0.0.0.0 --port 8080 --allow-host 10.20.60.73:8080 --no-auth \
+    --config "/opt/gc2093-test/$model-photo.ini"

@@ -207,7 +207,8 @@ CVI_S32 SAMPLE_PLAT_VI_INIT(SAMPLE_VI_CONFIG_S *pstViConfig)
 	return s32Ret;
 error:
 #ifdef GC2093_PHOTO
-	if (pstViConfig->astViInfo[0].stSnsInfo.enSnsType == GCORE_GC2093_MIPI_2M_30FPS_10BIT)
+	if (pstViConfig->astViInfo[0].stSnsInfo.enSnsType == GCORE_GC2093_MIPI_2M_30FPS_10BIT ||
+		pstViConfig->astViInfo[0].stSnsInfo.enSnsType == OV_OS04A10_MIPI_4M_1440P_30FPS_12BIT)
 		return s32Ret;
 #endif
 	_SAMPLE_PLAT_ERR_Exit();

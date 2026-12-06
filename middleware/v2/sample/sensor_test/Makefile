@@ -37,9 +37,9 @@ endif
 EXTRA_CFLAGS = $(INCS) $(DEFS)
 EXTRA_LDFLAGS = $(LIBS) -lpthread -lm -lini
 ifeq ($(GC2093_PHOTO), 1)
-EXTRA_CFLAGS += -DSENSOR_GCORE_GC2093
+EXTRA_CFLAGS += -DSENSOR_GCORE_GC2093 -DSENSOR_OV_OS04A10
 EXTRA_CFLAGS += -DGC2093_PHOTO
-EXTRA_LDFLAGS += -lsns_gc2093
+EXTRA_LDFLAGS += -lsns_gc2093 -lsns_os04a10
 endif
 
 # IVE_SUPPORT = 1
@@ -68,7 +68,7 @@ $(SDIR)/gc2093_vi_setup.o: $(SDIR)/../common/sample_common_vi.c
 $(SDIR)/gc2093_platform.o: $(SDIR)/../common/sample_common_platform.c
 	@$(CC) $(DEPFLAGS) $(CFLAGS) $(EXTRA_CFLAGS) -o $@ -c $<
 
-$(TARGET): $(MW_LIB)/libsns_gc2093.a
+$(TARGET): $(MW_LIB)/libsns_gc2093.a $(MW_LIB)/libsns_os04a10.a
 endif
 
 $(COMMON_DIR)/%.o: $(COMMON_DIR)/%.c

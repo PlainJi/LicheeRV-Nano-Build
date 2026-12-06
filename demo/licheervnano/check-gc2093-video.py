@@ -226,6 +226,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--client") == 0)
         return gc2093_control_client(argc - 2, argv + 2);
     if (argc != 3) return 2;
+    camera_control_profile(0);
     mode = argv[2];
     test_exposure.enOpType = OP_TYPE_AUTO;
     test_exposure.stAuto.stExpTimeRange.u32Min = 10;
@@ -266,6 +267,12 @@ int main(int argc, char **argv) {
                 if (command(invalid[i], "ERR ") || memcmp(&before, &test_exposure, sizeof(before)))
                     return 2;
             }
+            camera_control_profile(1);
+            if (command("manual 8000 68200 16373 1024", "OK ") ||
+                command("manual 8000 68201 1024 1024", "ERR ") ||
+                command("manual 8000 1024 16374 1024", "ERR ") ||
+                command("reset", "OK ")) return 2;
+            camera_control_profile(0);
             if (command("auto", "OK ") || test_exposure.enOpType != OP_TYPE_AUTO ||
                 test_exposure.stAuto.enAEMode != AE_MODE_FIX_FRAME_RATE ||
                 test_exposure.stAuto.stExpTimeRange.u32Max != 33000) return 2;

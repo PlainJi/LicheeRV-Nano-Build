@@ -116,6 +116,7 @@ def main():
             "gc2093-web.py", "gc2093-web.html", "gc2093-web-start",
             "gc2093-photo.ini", "gc2093-photo.sh", "gc2093-video.sh",
             "gc2093-ctl.sh", "gc2093-raw-preview.py",
+            "os04a10-photo.ini", "camera-setup", "camera-select",
         ):
             matches["/opt/gc2093-test/" + name] = "demo/licheervnano/" + name
         for name in ("S00kmod", "S02config", "S04backlight", "S08usbdev", "S30gadget_nic",
@@ -164,6 +165,7 @@ def main():
             "/opt/gc2093-test/gc2093-photo", "/opt/gc2093-test/gc2093-web-start",
             "/etc/init.d/S99gc2093-web", "/etc/init.d/S50sshd",
             "/opt/auo620-test/sample_dsi",
+            "/opt/gc2093-test/camera-setup", "/opt/gc2093-test/camera-select",
         ):
             assert "Mode:  0755" in metadata(path), "Not executable: " + path
         for path, mode, kind in (

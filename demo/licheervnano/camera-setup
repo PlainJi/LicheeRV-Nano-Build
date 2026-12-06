@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+model=${1:?Usage: camera-setup gc2093|os04a10}
+case "$model" in
+    gc2093) skip=1; expected=Y ;;
+    os04a10) skip=0; expected=N ;;
+    *) echo "Unsupported camera model: $model" >&2; exit 1 ;;
+esac
+module=/mnt/system/ko/soph_mipi_rx.ko
+parameters=/sys/module/soph_mipi_rx/parameters
+if [ -d "$parameters" ]; then
+    if [ "$(cat "$parameters/external_sensor_clock")" != Y ] ||
+       [ "$(cat "$parameters/skip_sensor_reset")" != "$expected" ]; then
+        rmmod soph_mipi_rx
+        insmod "$module" external_sensor_clock=1 skip_sensor_reset="$skip"
+    fi
+else
+    insmod "$module" external_sensor_clock=1 skip_sensor_reset="$skip"
+fi
+# Both modules have an oscillator; RX0/RX4 remain CSI, never board MCLK.
+devmem 0x0300116C 32 0x3
+devmem 0x0300118C 32 0x3
+echo "Camera profile: $model (module oscillator, skip_sensor_reset=$skip)"

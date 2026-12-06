@@ -660,7 +660,8 @@ CVI_S32 SAMPLE_COMM_VI_StartViChn(SAMPLE_VI_CONFIG_S *pstViConfig)
 			stChnAttr.enCompressMode = pstViConfig->astViInfo[i].stChnInfo.enCompressMode;
 			stChnAttr.enPixelFormat = pstViConfig->astViInfo[i].stChnInfo.enPixFormat;
 	#ifdef GC2093_PHOTO
-			if (pstViConfig->astViInfo[i].stSnsInfo.enSnsType == GCORE_GC2093_MIPI_2M_30FPS_10BIT) {
+			if (pstViConfig->astViInfo[i].stSnsInfo.enSnsType == GCORE_GC2093_MIPI_2M_30FPS_10BIT ||
+				pstViConfig->astViInfo[i].stSnsInfo.enSnsType == OV_OS04A10_MIPI_4M_1440P_30FPS_12BIT) {
 				stChnAttr.enPixelFormat = PIXEL_FORMAT_NV21;
 				stChnAttr.enCompressMode = COMPRESS_MODE_NONE;
 				stChnAttr.u32Depth = 2;
