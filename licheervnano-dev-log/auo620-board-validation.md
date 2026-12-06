@@ -42,4 +42,4 @@ backlight current and long-duration stability were not tested.
 
 The above records the initial bring-up before the subsequent rebuild.
 Later image-matched module hashes and acceptance results are recorded in
-auo620-gc2093-image-validation.log.
+auo620-gc2093-image-validation.md.

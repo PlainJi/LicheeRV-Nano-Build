@@ -1,4 +1,4 @@
-SDK := $(abspath ../..)
+SDK := $(abspath ../../..)
 LVGL_DIR ?= $(SDK)/install/soc_sg2002_licheervnano_sd/development/lvgl-cache/lvgl-8.3.11
 OUT ?= $(SDK)/install/soc_sg2002_licheervnano_sd/development/lvgl-demo
 CROSS_COMPILE ?= $(SDK)/host-tools/gcc/riscv64-linux-musl-x86_64/bin/riscv64-unknown-linux-musl-
@@ -18,6 +18,7 @@ CPPFLAGS += -I$(SDK)/middleware/v2/include \
 CFLAGS += -mcpu=c906fdv -march=rv64imafdcv0p7xthead -mabi=lp64d
 LDFLAGS += -static -L$(SDK)/middleware/v2/lib
 LDLIBS := -Wl,--start-group -lvpu -lsys -lmipi_tx -lmisc -Wl,--end-group -lm -lpthread -latomic
+DISPLAY_OBJECT := $(OUT)/auo620-display.o
 endif
 SOURCES := $(shell find $(LVGL_DIR)/src $(LVGL_DIR)/demos/benchmark -name '*.c')
 OBJECTS := $(patsubst $(LVGL_DIR)/%.c,$(OUT)/%.o,$(SOURCES))
@@ -25,7 +26,7 @@ OBJECTS := $(patsubst $(LVGL_DIR)/%.c,$(OUT)/%.o,$(SOURCES))
 .PHONY: all
 all: $(OUT)/lvgl-demo
 
-$(OUT)/lvgl-demo: $(OUT)/main.o $(OUT)/lv_port_tick.o $(OUT)/liblvgl.a
+$(OUT)/lvgl-demo: $(OUT)/main.o $(OUT)/lv_port_tick.o $(DISPLAY_OBJECT) $(OUT)/liblvgl.a
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 $(OUT)/main.o $(OUT)/lv_port_tick.o: $(OUT)/%.o: %.c lv_conf.h
@@ -39,4 +40,8 @@ $(OUT)/%.o: $(LVGL_DIR)/%.c lv_conf.h
 $(OUT)/liblvgl.a: $(OBJECTS)
 	$(AR) rcs $@ $^
 
--include $(OBJECTS:.o=.d) $(OUT)/main.d $(OUT)/lv_port_tick.d
+$(OUT)/auo620-display.o: ../auo620-display.c ../auo620-display.h
+	mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Werror -MMD -MP -c $< -o $@
+
+-include $(OBJECTS:.o=.d) $(OUT)/main.d $(OUT)/lv_port_tick.d $(OUT)/auo620-display.d

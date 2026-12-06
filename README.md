@@ -1,5 +1,8 @@
 # LicheeRV-Nano-Build
 
+Screen, camera, LVGL and Web applications: [demo/licheervnano](demo/licheervnano/README.md).
+Markdown-only development logs: [licheervnano-dev-log](licheervnano-dev-log/README.md).
+
 # download source
 
 ```

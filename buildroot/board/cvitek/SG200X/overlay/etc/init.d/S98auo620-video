@@ -1,0 +1,88 @@
+#!/bin/sh
+set -eu
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+PIDFILE=/run/auo620-video.pid
+LOGFILE=/run/auo620-video.log
+PLAYER=/opt/auo620-player/auo620-player.py
+RUNNER=/opt/auo620-player/auo620-video-start
+VIDEO_FILE=/root/bizhi.mp4
+if [ -r /etc/auo620-video.conf ]; then
+    . /etc/auo620-video.conf
+fi
+
+is_running() {
+    [ -r "$PIDFILE" ] || return 1
+    pid=$(cat "$PIDFILE")
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$pid" -gt 1 ] && kill -0 "$pid" 2>/dev/null || return 1
+    tr '\000' '\n' <"/proc/$pid/cmdline" | grep -Fxq "$PLAYER"
+}
+
+stop() {
+    if ! is_running; then
+        echo "AUO620 video is not running"
+        return 0
+    fi
+    kill -TERM "$pid"
+    attempt=0
+    while is_running; do
+        if [ "$attempt" -ge 15 ]; then
+            echo "AUO620 video did not stop gracefully; see $LOGFILE" >&2
+            return 1
+        fi
+        sleep 1
+        attempt=$((attempt + 1))
+    done
+    rm -f "$PIDFILE"
+    echo "AUO620 video stopped"
+}
+
+start() {
+    if [ ! -f "$PLAYER" ] || [ ! -x "$RUNNER" ]; then
+        echo "AUO620 video player not installed; skipping"
+        return 0
+    fi
+    if [ ! -r "$VIDEO_FILE" ]; then
+        echo "AUO620 video unavailable: $VIDEO_FILE; skipping"
+        return 0
+    fi
+    if is_running; then
+        echo "AUO620 video already running (PID $pid)"
+        return 0
+    fi
+    : >"$LOGFILE"
+    start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- \
+        "$RUNNER" "$VIDEO_FILE"
+    attempt=0
+    while [ "$attempt" -lt 40 ]; do
+        sleep 1
+        if ! is_running; then
+            echo "AUO620 video failed to start; see $LOGFILE" >&2
+            return 1
+        fi
+        if grep -q '^AUO620 video ready:' "$LOGFILE"; then
+            echo "AUO620 video started (PID $pid); muted loop; log: $LOGFILE"
+            return 0
+        fi
+        attempt=$((attempt + 1))
+    done
+    echo "AUO620 video readiness timed out; see $LOGFILE" >&2
+    stop
+    return 1
+}
+
+case "${1:-}" in
+    start) start ;;
+    stop) stop ;;
+    restart) stop && start ;;
+    status)
+        if is_running; then
+            echo "AUO620 video running (PID $pid); log: $LOGFILE"
+        else
+            echo "AUO620 video is not running"
+            exit 1
+        fi
+        ;;
+    *) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 1 ;;
+esac

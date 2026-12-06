@@ -2,7 +2,7 @@
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-sdk=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+sdk=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 export PATH="$sdk/buildroot/output/host/sbin:$PATH"
 export PATH="$sdk/buildroot/output/host/bin:$PATH"
 export LD_LIBRARY_PATH="$sdk/buildroot/output/host/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -10,10 +10,11 @@ base=${1:?Usage: package-auo620-test.sh BASE_IMAGE [OUTPUT_DIRECTORY]}
 base=$(realpath "$base")
 camera=${GC2093_CAMERA_TEST:-1}
 LVGL_DEMO=${LVGL_DEMO:-1}
-for option in "$camera" "$LVGL_DEMO"; do
+AUO620_VIDEO=${AUO620_VIDEO:-1}
+for option in "$camera" "$LVGL_DEMO" "$AUO620_VIDEO"; do
     case "$option" in
         0|1) ;;
-        *) echo "GC2093_CAMERA_TEST and LVGL_DEMO must be 0 or 1" >&2; exit 1 ;;
+        *) echo "GC2093_CAMERA_TEST, LVGL_DEMO and AUO620_VIDEO must be 0 or 1" >&2; exit 1 ;;
     esac
 done
 label=auo620-2lane-test
@@ -75,9 +76,12 @@ test -r "$module"
 test -r "$vo_module"
 test -r "$vpss_module"
 test -x "$program"
-python3 "$sdk/licheervnano-dev-log/check-auo620.py" --reference "$sdk/../hardware/lcd/AUO6.2-8394F-test自写.txt"
-python3 "$sdk/licheervnano-dev-log/check-auo620-driver.py"
-python3 "$sdk/licheervnano-dev-log/check-auo620-startup.py"
+python3 "$sdk/demo/licheervnano/check-auo620.py" --reference "$sdk/../hardware/lcd/AUO6.2-8394F-test自写.txt"
+python3 "$sdk/demo/licheervnano/check-auo620-driver.py"
+python3 "$sdk/demo/licheervnano/check-auo620-startup.py"
+if [[ "$AUO620_VIDEO" == 1 ]]; then
+    python3 "$sdk/demo/licheervnano/check-auo620-video.py"
+fi
 mkdir -p "$(dirname "$output")" "$image_dir"
 work=$(mktemp -d "$(dirname "$output")/.camera-package.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -95,10 +99,13 @@ test "$original_version" = 'vermagic=5.10.4-tag- preempt mod_unload riscv'
 cp "$module" "$package_dir/auo620-test/soph_mipi_tx.ko"
 cp "$vpss_module" "$package_dir/auo620-test/soph_vpss.ko"
 cp "$program" "$package_dir/auo620-test/sample_dsi"
-cp "$sdk/licheervnano-dev-log/auo620-test.sh" "$package_dir/auo620-test/auo620-test.sh"
+cp "$sdk/demo/licheervnano/auo620-test.sh" "$package_dir/auo620-test/auo620-test.sh"
 cp "$sdk/licheervnano-dev-log/auo620-validation.md" "$package_dir/auo620-test/README.md"
-debugfs -w -R 'mkdir /opt/auo620-test' "$rootfs"
+if ! debugfs -R 'stat /opt/auo620-test' "$rootfs" 2>&1 | grep -F 'Type: directory' >/dev/null; then
+    debugfs -w -R 'mkdir /opt/auo620-test' "$rootfs"
+fi
 for name in sample_dsi auo620-test.sh soph_mipi_tx.ko soph_vpss.ko original-soph_mipi_tx.ko README.md; do
+    debugfs -w -R "rm /opt/auo620-test/$name" "$rootfs"
     debugfs -w -R "write $package_dir/auo620-test/$name /opt/auo620-test/$name" "$rootfs"
 done
 debugfs -w -R 'set_inode_field /opt/auo620-test/sample_dsi mode 0100755' "$rootfs"
@@ -138,8 +145,11 @@ if [[ "$LVGL_DEMO" == 1 ]]; then
     fi
     mkdir -p "$package_dir/lvgl-demo"
     cp "$demo/lvgl-demo" "$demo/LVGL-LICENCE.txt" "$package_dir/lvgl-demo/"
-    debugfs -w -R 'mkdir /opt/lvgl-demo' "$rootfs"
+    if ! debugfs -R 'stat /opt/lvgl-demo' "$rootfs" 2>&1 | grep -F 'Type: directory' >/dev/null; then
+        debugfs -w -R 'mkdir /opt/lvgl-demo' "$rootfs"
+    fi
     for name in lvgl-demo LVGL-LICENCE.txt; do
+        debugfs -w -R "rm /opt/lvgl-demo/$name" "$rootfs"
         debugfs -w -R "write $demo/$name /opt/lvgl-demo/$name" "$rootfs"
         debugfs -R "dump /opt/lvgl-demo/$name $work/lvgl-readback" "$rootfs"
         cmp "$demo/$name" "$work/lvgl-readback"
@@ -147,11 +157,44 @@ if [[ "$LVGL_DEMO" == 1 ]]; then
     done
     debugfs -w -R 'set_inode_field /opt/lvgl-demo/lvgl-demo mode 0100755' "$rootfs"
 fi
+if [[ "$AUO620_VIDEO" == 1 ]]; then
+    player="$sdk/install/soc_sg2002_licheervnano_sd/development/auo620-player"
+    test -x "$player/auo620-video"
+    readelf -h "$player/auo620-video" | grep -F 'RISC-V'
+    if readelf -l "$player/auo620-video" | grep -q INTERP; then
+        echo "Video player must be statically linked" >&2
+        exit 1
+    fi
+    mkdir -p "$package_dir/auo620-player"
+    if ! debugfs -R 'stat /opt/auo620-player' "$rootfs" 2>&1 | grep -F 'Type: directory' >/dev/null; then
+        debugfs -w -R 'mkdir /opt/auo620-player' "$rootfs"
+    fi
+    for name in auo620-video auo620-player.py auo620-video-start; do
+        cp "$player/$name" "$package_dir/auo620-player/$name"
+        debugfs -w -R "rm /opt/auo620-player/$name" "$rootfs"
+        debugfs -w -R "write $player/$name /opt/auo620-player/$name" "$rootfs"
+        debugfs -w -R "set_inode_field /opt/auo620-player/$name mode 0100755" "$rootfs"
+        debugfs -R "dump /opt/auo620-player/$name $work/video-readback" "$rootfs"
+        cmp "$player/$name" "$work/video-readback"
+        rm "$work/video-readback"
+    done
+    for path in etc/init.d/S98auo620-video etc/auo620-video.conf; do
+        script="$sdk/buildroot/board/cvitek/SG200X/overlay/$path"
+        sh -n "$script"
+        cp "$script" "$package_dir/auo620-player/$(basename "$path")"
+        debugfs -w -R "rm /$path" "$rootfs"
+        debugfs -w -R "write $script /$path" "$rootfs"
+        debugfs -R "dump /$path $work/video-readback" "$rootfs"
+        cmp "$script" "$work/video-readback"
+        rm "$work/video-readback"
+    done
+    debugfs -w -R 'set_inode_field /etc/init.d/S98auo620-video mode 0100755' "$rootfs"
+fi
 if [[ "$camera" == 1 ]]; then
-    python3 "$sdk/licheervnano-dev-log/check-gc2093-photo.py"
-    python3 "$sdk/licheervnano-dev-log/check-gc2093-video.py"
-    python3 "$sdk/licheervnano-dev-log/check-gc2093-snapshot.py"
-    python3 "$sdk/licheervnano-dev-log/check-gc2093-web.py"
+    python3 "$sdk/demo/licheervnano/check-gc2093-photo.py"
+    python3 "$sdk/demo/licheervnano/check-gc2093-video.py"
+    python3 "$sdk/demo/licheervnano/check-gc2093-snapshot.py"
+    python3 "$sdk/demo/licheervnano/check-gc2093-web.py"
     rx_module="$sdk/osdrv/interdrv/v2/cif/soph_mipi_rx.ko"
     test "$original_version" = "$(strings "$rx_module" | grep '^vermagic=')"
     grep -q -- '-DGC2093_EXTERNAL_CLOCK' "$sdk/u-boot-2021.10/build/sg2002_licheervnano_sd/board/cvitek/mars/.board.o.cmd"
@@ -159,17 +202,20 @@ if [[ "$camera" == 1 ]]; then
     mkdir -p "$package_dir/gc2093-test"
     cp "$sdk/middleware/v2/sample/sensor_test/sensor_test" "$package_dir/gc2093-test/gc2093-photo"
     cp "$rx_module" "$package_dir/gc2093-test/soph_mipi_rx.ko"
-    cp "$sdk/licheervnano-dev-log/gc2093-photo.ini" "$package_dir/gc2093-test/"
-    cp "$sdk/licheervnano-dev-log/gc2093-photo.sh" "$package_dir/gc2093-test/"
-    cp "$sdk/licheervnano-dev-log/gc2093-video.sh" "$package_dir/gc2093-test/"
-    cp "$sdk/licheervnano-dev-log/gc2093-ctl.sh" "$package_dir/gc2093-test/"
-    cp "$sdk/licheervnano-dev-log/gc2093-web.py" "$package_dir/gc2093-test/"
-    cp "$sdk/licheervnano-dev-log/gc2093-web.html" "$package_dir/gc2093-test/"
-    cp "$sdk/licheervnano-dev-log/gc2093-web-start" "$package_dir/gc2093-test/"
-    cp "$sdk/licheervnano-dev-log/gc2093-raw-preview.py" "$package_dir/gc2093-test/"
+    cp "$sdk/demo/licheervnano/gc2093-photo.ini" "$package_dir/gc2093-test/"
+    cp "$sdk/demo/licheervnano/gc2093-photo.sh" "$package_dir/gc2093-test/"
+    cp "$sdk/demo/licheervnano/gc2093-video.sh" "$package_dir/gc2093-test/"
+    cp "$sdk/demo/licheervnano/gc2093-ctl.sh" "$package_dir/gc2093-test/"
+    cp "$sdk/demo/licheervnano/gc2093-web.py" "$package_dir/gc2093-test/"
+    cp "$sdk/demo/licheervnano/gc2093-web.html" "$package_dir/gc2093-test/"
+    cp "$sdk/demo/licheervnano/gc2093-web-start" "$package_dir/gc2093-test/"
+    cp "$sdk/demo/licheervnano/gc2093-raw-preview.py" "$package_dir/gc2093-test/"
     cp "$sdk/licheervnano-dev-log/gc2093-validation.md" "$package_dir/gc2093-test/README.md"
-    debugfs -w -R 'mkdir /opt/gc2093-test' "$rootfs"
+    if ! debugfs -R 'stat /opt/gc2093-test' "$rootfs" 2>&1 | grep -F 'Type: directory' >/dev/null; then
+        debugfs -w -R 'mkdir /opt/gc2093-test' "$rootfs"
+    fi
     for name in gc2093-photo soph_mipi_rx.ko gc2093-photo.ini gc2093-photo.sh gc2093-video.sh gc2093-ctl.sh gc2093-web.py gc2093-web.html gc2093-web-start gc2093-raw-preview.py README.md; do
+        debugfs -w -R "rm /opt/gc2093-test/$name" "$rootfs"
         debugfs -w -R "write $package_dir/gc2093-test/$name /opt/gc2093-test/$name" "$rootfs"
         debugfs -R "dump /opt/gc2093-test/$name $work/readback" "$rootfs"
         cmp "$package_dir/gc2093-test/$name" "$work/readback"
@@ -187,9 +233,10 @@ if [[ "$camera" == 1 ]]; then
     debugfs -w -R "write $work/loadsystemko.sh /mnt/system/ko/loadsystemko.sh" "$rootfs"
     debugfs -R "dump /mnt/system/ko/loadsystemko.sh $work/loadsystemko-readback" "$rootfs"
     cmp "$work/loadsystemko.sh" "$work/loadsystemko-readback"
-    debugfs -w -R "write $sdk/licheervnano-dev-log/gc2093-photo.ini /etc/gc2093-photo.ini" "$rootfs"
+    debugfs -w -R 'rm /etc/gc2093-photo.ini' "$rootfs"
+    debugfs -w -R "write $sdk/demo/licheervnano/gc2093-photo.ini /etc/gc2093-photo.ini" "$rootfs"
     debugfs -R "dump /etc/gc2093-photo.ini $work/camera-config-readback" "$rootfs"
-    cmp "$sdk/licheervnano-dev-log/gc2093-photo.ini" "$work/camera-config-readback"
+    cmp "$sdk/demo/licheervnano/gc2093-photo.ini" "$work/camera-config-readback"
     for name in S02config S31rndis_internet S99gc2093-web; do
         script="$sdk/buildroot/board/cvitek/SG200X/overlay/etc/init.d/$name"
         sh -n "$script"
@@ -216,7 +263,9 @@ cmp "$work/timezone" "$work/timezone-readback"
 debugfs -R 'stat /etc/localtime' "$rootfs" 2>&1 |
     grep -F "Fast link dest: \"../usr/share/zoneinfo/$timezone\""
 if [[ -n "$ssh_keys" ]]; then
-    debugfs -w -R 'mkdir /root/.ssh' "$rootfs"
+    if ! debugfs -R 'stat /root/.ssh' "$rootfs" 2>&1 | grep -F 'Type: directory' >/dev/null; then
+        debugfs -w -R 'mkdir /root/.ssh' "$rootfs"
+    fi
     debugfs -w -R 'set_inode_field /root/.ssh mode 040700' "$rootfs"
     debugfs -w -R 'set_inode_field /root/.ssh uid 0' "$rootfs"
     debugfs -w -R 'set_inode_field /root/.ssh gid 0' "$rootfs"
@@ -271,11 +320,17 @@ tar -czf "$package_dir/auo620-test.tar.gz" -C "$package_dir" auo620-test
 if [[ "$camera" == 1 ]]; then
     tar -czf "$package_dir/gc2093-test.tar.gz" -C "$package_dir" gc2093-test
 fi
+if [[ "$AUO620_VIDEO" == 1 ]]; then
+    tar -czf "$package_dir/auo620-player.tar.gz" -C "$package_dir" auo620-player
+fi
 mv -n "$staged_image" "$image"
 mv -T "$package_dir" "$output"
 (cd "$output" && sha256sum "../../images/$image_name" *.tar.gz auo620-test/* > SHA256SUMS)
 if [[ "$LVGL_DEMO" == 1 ]]; then
     (cd "$output" && sha256sum lvgl-demo/* >> SHA256SUMS)
+fi
+if [[ "$AUO620_VIDEO" == 1 ]]; then
+    (cd "$output" && sha256sum auo620-player/* >> SHA256SUMS)
 fi
 if [[ "$camera" == 1 ]]; then
     (cd "$output" && sha256sum gc2093-test/* >> SHA256SUMS)

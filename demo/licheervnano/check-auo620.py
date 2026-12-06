@@ -57,4 +57,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--reference", type=Path, required=True)
     args = parser.parse_args()
-    check(Path(__file__).resolve().parents[1], args.reference)
+    check(Path(__file__).resolve().parents[2], args.reference)

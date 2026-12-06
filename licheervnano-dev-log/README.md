@@ -1,5 +1,9 @@
 # LicheeRV Nano 开发概览
 
+本目录仅存放 Markdown 开发过程与验收记录，不存放代码、配置、构建脚本或归档包。
+屏幕、LVGL、视频播放、相机及 Web 应用统一位于
+[`demo/licheervnano/`](../demo/licheervnano/README.md)；底层驱动和启动配置保留在 SDK 原有目录。
+
 ## 已实现的核心功能
 
 - LED 默认按 1 Hz 定时闪烁，启用内核 timer LED 触发器。
@@ -69,13 +73,13 @@
   板载 AI 仅完成[硬件识别方案调研](gc2093-hardware-ai-recognition.md)：
   TPU 设备/驱动已就绪，但运行库、具体模型及与相机并行的推理仍待验证，未实现识别功能。
   主机 RAW/ISP、录像控制、硬件 JPEG、Web/MP4 四组回归的原始结果见
-  [gc2093-host-regression.log](gc2093-host-regression.log)；实板数据及限制见 GC2093 验证说明。
+  [gc2093-host-regression.md](gc2093-host-regression.md)；实板数据及限制见 GC2093 验证说明。
   11 月 22 日板端改动融合的 26 项回归见
-  [gc2093-board-integration.log](gc2093-board-integration.log)，覆盖后台播放恢复、转发访问及自启门控。
+  [gc2093-board-integration.md](gc2093-board-integration.md)，覆盖后台播放恢复、转发访问及自启门控。
   11 月 22 日重新生成 `2026-11-22-auo620-gc2093-web-offline-test.img`，
   已加入本机可用的 SSH 公钥、家庭/公司监听和相机离线网页；镜像及 `.img.sha256` 位于
   `install/soc_sg2002_licheervnano_sd/images/`，不将镜像或个人公钥提交 Git。
-  [镜像验收记录](gc2093-image-validation.log)：31 项主机 Web 回归通过，
+  [镜像验收记录](gc2093-image-validation.md)：31 项主机 Web 回归通过，
   27 个镜像文件精确回读、30 个 RISC-V 运行库/程序依赖核验，SSH 0700/0600、FIP、
   USB、ext4、分区及保留的兼容内核均通过。板端运行文件/依赖与新镜像一致，
   提取镜像 Web 代码验证离线网页；边录像边抓拍实测 119 帧、29.9902fps，
@@ -109,7 +113,7 @@
   SDK 原 BTA 超时误报成功已修复，屏幕 ID 仍读不到，不能用旧的非零数据确认型号。
   VPSS 更新曾经用户允许短暂停止相机服务，随后恢复约 30fps；未改变相机 RESET/MCLK。
   本次运行模块已更新到板端，打包入口同步加入新 VPSS。
-  原始结果摘要见 [AUO620 实板验收记录](auo620-board-validation.log)。
+  原始结果摘要见 [AUO620 实板验收记录](auo620-board-validation.md)。
   重新编译 U-Boot、内核/设备树、VPSS/MIPI 和屏幕程序后，已生成
   `2026-11-22-auo620-gc2093-validated.img`，位于上述 `images/` 目录。
   **此文件已发现 SD 启动格式错误，不要再刷写**：错误注入了 SDK 顶层
@@ -122,7 +126,7 @@
   硬件 JPEG 0.369 秒，MP4/JPEG 完整解码通过，测试媒体已删除。
   新驱动已在板端持久化，相机参数恢复、帧间隔异常为 0；
   本轮未刷卡，因此新 `boot.sd`/FIP 尚未进行整卡冷启动验收，ID/BTA 仍未通过。
-  详细结果及镜像 SHA256 见 [屏幕/相机组合镜像验收](auo620-gc2093-image-validation.log)。
+  详细结果及镜像 SHA256 见 [屏幕/相机组合镜像验收](auo620-gc2093-image-validation.md)。
   随后生成修复镜像 `2026-11-22-auo620-gc2093-bootfix.img`：
   SD 的 `boot.sd` 改为原始 FIT，打包增加 FIT 头校验及 CIMG 拒绝回归。
   34 项回归与镜像审计通过；用户自行刷写后已确认启动、相机正常。
@@ -172,8 +176,9 @@ VO 层以清除遮罩，结束后关闭该层，失败清理也保留。
 相机 Web 服务继续自启；自行开发直接占用 VI/VPSS 的相机程序前，应先停止
 `/etc/init.d/S99gc2093-web stop`，避免重复占用相机。
 
-适配源码完整保存在 `licheervnano-dev-log/lvgl-demo/main.c`，配置与构建入口为
-同目录的 `lv_conf.h`、`Makefile`；背光共用
+LVGL 渲染适配保存在 `demo/licheervnano/lvgl-demo/main.c`，共享的
+VO/MIPI、显示锁、独立 VB 引用与退出清理位于 `demo/licheervnano/auo620-display.c/.h`。
+配置与构建入口为 LVGL 目录的 `lv_conf.h`、`Makefile`；背光共用
 `middleware/v2/component/panel/sg200x/auo620_backlight.h`。
 计时适配为同目录的 `lv_port_tick.c/.h`：`LV_TICK_CUSTOM` 直接读取
 `CLOCK_MONOTONIC`，在渲染和同步送帧期间也持续前进，不再在主循环手动加 tick。
@@ -182,7 +187,7 @@ VO 层以清除遮罩，结束后关闭该层，失败清理也保留。
 模拟时钟的整套场景测试仅验证场景/资源/结果表，不用于性能评分。
 官方 benchmark 和资源直接编译自固定版本的上游缓存，未修改其场景代码。
 SDK 构建容器内执行
-`bash licheervnano-dev-log/build-lvgl-demo.sh`，产物位于
+`bash demo/licheervnano/build-lvgl-demo.sh`，产物位于
 `install/soc_sg2002_licheervnano_sd/development/lvgl-demo/`。
 官方源码下载固定 SHA256，并随程序附带 MIT 许可证 `LVGL-LICENCE.txt`；
 缓存与二进制不提交 Git。`package-auo620-test.sh` 现在默认同时包含屏幕测试、
@@ -199,7 +204,40 @@ GC2093 相机/Web demo 和官方 LVGL benchmark；后者位于 `/opt/lvgl-demo/`
 应使用新的 `lvgl-final.img`。
 该镜像已完成 35 个文件回读匹配、30 个运行依赖核验、原始 FIT/FIP、
 ext4 和分区审计；SHA256 及验证范围见
-[镜像验收记录](auo620-gc2093-image-validation.log)，旁边提供 `.img.sha256`。
+[镜像验收记录](auo620-gc2093-image-validation.md)，旁边提供 `.img.sha256`。
+
+## 视频播放：静音循环与开机自启
+
+板端已安装 `/opt/auo620-player/` 和可执行的 `S98auo620-video` 开机入口，
+读取 `/etc/auo620-video.conf` 的 `VIDEO_FILE`，默认 `/root/bizhi.mp4`。
+文件存在时自动静音循环播放；文件缺失时明确提示跳过，不影响相机自启。
+手动停止只影响本次运行，下次开机仍自动播放：
+
+```sh
+/etc/init.d/S98auo620-video stop
+/etc/init.d/S98auo620-video start
+/etc/init.d/S98auo620-video status
+```
+
+视频、LVGL 和屏幕测试共用显示锁，运行后两者前须先停止视频服务。
+当前支持原生 720×1280、1～60 FPS 恒定帧率 H.264 MP4；
+仅解封装压缩流，不做软件解码、缩放或转码，解封装后上限 32 MiB、单包上限 4 MiB。
+其他格式会显式报错。视频文件不包含在 SDK 或镜像中，刷卡后需自行复制。
+
+`auo620-player.py` 负责 MP4 解封装、循环及子进程管理；
+`auo620-video.c` 使用硬件 VDEC → VPSS → VO，不做 CPU 整帧复制。
+VPSS 将 YUV 转为 RGB 平面后送屏，避免 MIPI 启用时关闭 VO 色彩转换导致粉紫色。
+相机使用 group 0/device 0 的 ISP 输入，视频使用 group 1/device 1 的内存输入；
+兼容的双路模式保持不变，仅在没有 VPSS group 时调整不兼容模式，
+拒绝覆盖其他应用已存在的 group，停止时仅释放自身资源。
+播放器立即关闭 `SYS_Init` 顺带打开但不用的 VI 句柄，使相机停止时能完成
+最后一次 VI 关闭与清理，随后可在视频持续播放时重新启动相机。
+实板播放保持约 24 FPS，用户确认修复后颜色正常；相机并行及两种启动顺序分别验证。
+SDK 构建容器内执行 `bash demo/licheervnano/build-auo620-video.sh`，
+产物位于 `install/soc_sg2002_licheervnano_sd/development/auo620-player/`。
+打包默认加入播放器和自启入口，`AUO620_VIDEO=0` 可关闭；
+镜像审计支持 `--require-video`。上述旧 `lvgl-final.img` 尚不含播放器，
+本次没有重新生成镜像或重启，冷启动自启仍待重启验收。
 
 ## 尚未完成的计划
 
@@ -237,7 +275,7 @@ GC2093 满帧率录像已完成 10/60 秒验证；小时级稳定性、不同 SD
 - 独立 `host-tools` 仓库：https://github.com/sophgo/host-tools.git ，提交
   `103c66f126fa98fcaa8b54f37fa06f6b293fd074`；GCC 10.2.0。
 - 板型 `sg2002_licheervnano_sd`，SDK `musl_riscv64`。
-- 容器依赖定义见 [build-environment.Dockerfile](build-environment.Dockerfile)。
+- 容器依赖定义见 [build-environment.Dockerfile](../demo/licheervnano/build-environment.Dockerfile)。
 
 交互入口：
 

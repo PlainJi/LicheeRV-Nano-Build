@@ -414,7 +414,7 @@ message/disabled camera controls. That instance and its temporary files were
 removed afterward. SSH BatchMode login succeeds after installing the host's
 public key. Previous ISP settings were restored, with no active recording or
 media changes. The company's external TCP forwarding was not tested from home.
-See `gc2093-web-repair.log`; the installed service is persistent, but no new
+See `gc2093-web-repair.md`; the installed service is persistent, but no new
 complete image was generated or flashed for this repair.
 
 The Web process owns a single persistent hardware camera pipeline using
@@ -739,10 +739,10 @@ not hour-scale, public-network or all-browser validation.
 Host checks:
 
 ```sh
-python3 licheervnano-dev-log/check-gc2093-web.py
-python3 licheervnano-dev-log/check-gc2093-snapshot.py
-python3 licheervnano-dev-log/check-gc2093-video.py
-python3 licheervnano-dev-log/check-gc2093-photo.py
+python3 demo/licheervnano/check-gc2093-web.py
+python3 demo/licheervnano/check-gc2093-snapshot.py
+python3 demo/licheervnano/check-gc2093-video.py
+python3 demo/licheervnano/check-gc2093-photo.py
 ```
 
 The packager includes the Web Python/HTML files and runs the Web host tests;
@@ -789,7 +789,7 @@ docker run --rm --pull never --user "$(id -u):$(id -g)" \
   --env GC2093_IMAGE_NAME=2026-11-15-gc2093-raw-preview.img \
   --env PAGER=cat --env DEBUGFS_PAGER=cat --entrypoint /bin/bash \
   licheervnano-build-ubuntu:22.04 \
-  LicheeRV-Nano-sdk/licheervnano-dev-log/package-auo620-test.sh \
+  LicheeRV-Nano-sdk/demo/licheervnano/package-auo620-test.sh \
   LicheeRV-Nano-sdk/install/soc_sg2002_licheervnano_sd/images/2026-11-08-06-23-a84002.img
 ```
 

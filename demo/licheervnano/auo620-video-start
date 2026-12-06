@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+exec /usr/bin/python3 /opt/auo620-player/auo620-player.py "$@" \
+    >>/run/auo620-video.log 2>&1

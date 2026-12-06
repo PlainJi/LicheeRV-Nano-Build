@@ -5,9 +5,9 @@ import tempfile
 from pathlib import Path
 
 
-sdk = Path(__file__).resolve().parents[1]
+sdk = Path(__file__).resolve().parents[2]
 config = configparser.ConfigParser()
-config.read(sdk / "licheervnano-dev-log/gc2093-photo.ini")
+config.read(sdk / "demo/licheervnano/gc2093-photo.ini")
 assert config.getint("source", "dev_num") == 1
 assert config.getint("sensor", "sns_i2c_addr") == 55
 assert config.getint("sensor", "mclk_en") == 0

@@ -10,7 +10,7 @@ import unittest
 @unittest.skipUnless(shutil.which("cc"), "A native C compiler is needed for display driver regressions")
 class DisplayDriverTests(unittest.TestCase):
     def run_driver(self, body, additional=""):
-        sdk = Path(__file__).resolve().parents[1]
+        sdk = Path(__file__).resolve().parents[2]
         directory = sdk / "osdrv/interdrv/v2/vpss/chip/mars"
         source = (directory / "scaler.c").read_text()
         header = (directory / "scaler.h").read_text()
@@ -90,7 +90,7 @@ assert(data[0] == 0xaa && data[1] == 0xbb && data[2] == 0xcc);
 """)
 
     def test_pattern_after_lvgl_unmasks_window_and_cleans_up_on_failure(self):
-        sdk = Path(__file__).resolve().parents[1]
+        sdk = Path(__file__).resolve().parents[2]
         sample = (sdk / "middleware/v2/sample/mipi_tx/sample_dsi.c").read_text()
         block = sample.split("static int auo620_test(void)", 1)[1].split(
             "signal(SIGINT, auo620_signal_handler);", 1)[1].split("CVI_SYS_Exit();", 1)[0]
@@ -150,7 +150,7 @@ assert(!visible && disabled == 2 && exited == 3);
 """, additional)
 
     def test_each_vo_open_has_context_and_maps_while_camera_is_open(self):
-        sdk = Path(__file__).resolve().parents[1]
+        sdk = Path(__file__).resolve().parents[2]
         source = (sdk / "osdrv/interdrv/v2/vo/chip/mars/vo.c").read_text()
         functions = ("int vo_open(" + source.split("int vo_open(", 1)[1].split(
             "void _vo_sdk_release(", 1)[0] +

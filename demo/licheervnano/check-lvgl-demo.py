@@ -12,7 +12,7 @@ class LVGLDemoTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.directory = Path(__file__).resolve().parent / "lvgl-demo"
-        sdk = cls.directory.parents[1]
+        sdk = cls.directory.parents[2]
         cls.output = sdk / "install/soc_sg2002_licheervnano_sd/development/lvgl-host-test"
         cls.lvgl = sdk / "install/soc_sg2002_licheervnano_sd/development/lvgl-cache/lvgl-8.3.11"
         subprocess.run(["make", "-s", "-j2", "HOST_TEST=1", "CC=cc", "AR=ar",
@@ -165,10 +165,13 @@ int main(void) {
             subprocess.run([str(executable)], check=True, timeout=5)
 
     def test_display_pool_owns_vb_reference_and_cleans_up_failures(self):
-        source = (self.directory / "main.c").read_text()
+        source = (self.directory.parent / "auo620-display.c").read_text()
         start = source.split("static int display_pool_start(void)", 1)[1].split(
-            "\nstatic int display_start(void)", 1)[0]
-        stop = source.split("static int display_stop(void)", 1)[1].split("\n#endif", 1)[0]
+            "\nint auo620_display_start(", 1)[0]
+        initialize = source.split(
+            "/* Hold a reference without replacing another application's global pools. */", 1
+        )[1].split("    VO_PUB_ATTR_S current;", 1)[0]
+        stop = source.split("int auo620_display_blank(void)", 1)[1]
         harness = """
 #include <assert.h>
 #include <stdbool.h>
@@ -181,6 +184,8 @@ int main(void) {
 #define VB_INVALID_POOLID (-1)
 #define VB_REMAP_MODE_NONE 0
 #define FRAME_BYTES 2785280
+#define PIXEL_FORMAT_RGB_888 0
+static int format = PIXEL_FORMAT_RGB_888;
 typedef unsigned char CVI_U8;
 typedef struct {
     unsigned int u32BlkSize, u32BlkCnt;
@@ -219,7 +224,8 @@ static int mipi_tx_disable(int fd) { return fd; }
 #define SDK(call) (call)
 """
         harness += "\nstatic int display_pool_start(void)" + start
-        harness += "\nstatic int display_stop(void)" + stop
+        harness += "\nstatic int display_start(void) {" + initialize + "\nreturn 0;\n}\n"
+        harness += "\nint auo620_display_blank(void)" + stop
         harness += """
 static void reset(void) {
     pool = VB_INVALID_POOLID;
@@ -230,21 +236,21 @@ int main(void) {
     for (int camera = 0; camera <= 1; camera++) {
         reset();
         references = camera;
-        assert(display_pool_start() == 0);
+        assert(display_start() == 0);
         assert(references == camera + 1);
-        assert(display_stop() == 0);
+        assert(auo620_display_stop() == 0);
         assert(destroyed == 1 && references == camera);
     }
     reset();
     references = 0;
     init_error = 1;
-    assert(display_pool_start() == -1);
-    assert(display_stop() == 0);
+    assert(display_start() == -1);
+    assert(auo620_display_stop() == 0);
     assert(!vb_ready && references == 0 && destroyed == 0);
     reset();
     pool_error = 1;
-    assert(display_pool_start() == -1);
-    assert(display_stop() == 0);
+    assert(display_start() == -1);
+    assert(auo620_display_stop() == 0);
     assert(references == 0 && destroyed == 0);
     return 0;
 }
@@ -260,7 +266,7 @@ int main(void) {
     @unittest.skipUnless(shutil.which("mkfs.ext4") and shutil.which("debugfs"),
                          "ext4 tools are required for optional demo image injection")
     def test_image_payload_contains_vo_fix_and_optional_static_demo(self):
-        sdk = self.directory.parents[1]
+        sdk = self.directory.parents[2]
         source = (self.directory.parent / "package-auo620-test.sh").read_text()
         marker = 'if [[ "$LVGL_DEMO" == 1 ]]; then\n    demo='
         block = marker + source.split(marker, 1)[1].split("\nfi", 1)[0] + "\nfi"
@@ -272,6 +278,10 @@ int main(void) {
             root = Path(temporary)
             tree = root / "tree"
             (tree / "opt").mkdir(parents=True)
+            old_demo = tree / "opt/lvgl-demo"
+            old_demo.mkdir()
+            for name in ("lvgl-demo", "LVGL-LICENCE.txt"):
+                (old_demo / name).write_bytes(b"old demo payload")
             modules = tree / "mnt/system/ko"
             modules.mkdir(parents=True)
             (modules / "soph_vo.ko").write_bytes(b"old VO module")
@@ -300,6 +310,7 @@ int main(void) {
             info = subprocess.check_output(
                 ["debugfs", "-R", "stat /opt/lvgl-demo/lvgl-demo", str(rootfs)], text=True)
             self.assertIn("Mode:  0755", info)
+            subprocess.run(["e2fsck", "-fn", str(rootfs)], check=True, capture_output=True, timeout=5)
 
 
 if __name__ == "__main__":

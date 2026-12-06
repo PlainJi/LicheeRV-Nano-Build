@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 
-sdk = Path(__file__).resolve().parents[1]
+sdk = Path(__file__).resolve().parents[2]
 harness = r'''
 #include <errno.h>
 #include <fcntl.h>

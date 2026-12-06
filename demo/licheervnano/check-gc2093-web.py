@@ -1012,7 +1012,7 @@ const api = async () => result;
 
     def test_init_start_skips_non_camera_images_and_reports_start_failure(self):
         self.muxer_patch.stop()
-        source = Path(__file__).resolve().parents[1] / (
+        source = Path(__file__).resolve().parents[2] / (
             "buildroot/board/cvitek/SG200X/overlay/etc/init.d/S99gc2093-web")
         start = "start() {" + source.read_text().split("start() {", 1)[1].split("stop() {", 1)[0]
         runner = self.output / "runner"
@@ -1045,7 +1045,7 @@ const api = async () => result;
 
     def test_module_loader_preserves_other_sensor_clock_and_reset_behavior(self):
         self.muxer_patch.stop()
-        source = Path(__file__).resolve().parents[1] / (
+        source = Path(__file__).resolve().parents[2] / (
             "buildroot/board/cvitek/SG200X/overlay/mnt/system/ko/loadsystemko.sh")
         block = "if [ -r /etc/gc2093-photo.ini ]; then" + source.read_text().split(
             "if [ -r /etc/gc2093-photo.ini ]; then", 1)[1].split("fi", 1)[0] + "fi"

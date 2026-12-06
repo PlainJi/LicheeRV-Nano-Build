@@ -9,7 +9,7 @@ import struct
 from pathlib import Path
 
 
-sdk = Path(__file__).resolve().parents[1]
+sdk = Path(__file__).resolve().parents[2]
 source = (sdk / "middleware/v2/sample/sensor_test/sensor_test.c").read_text()
 start = source.index("static int gc2093_sdk_check(")
 record_code = source[start:source.index("static int gc2093_raw_capture(", start)]

@@ -22,8 +22,10 @@ def main():
     parser.add_argument("--extract-web", type=Path)
     parser.add_argument("--require-lvgl", action="store_true",
                         help="Require the official LVGL benchmark and license in a combined image")
+    parser.add_argument("--require-video", action="store_true",
+                        help="Require the AUO620 hardware video player and boot service")
     args = parser.parse_args()
-    sdk = Path(__file__).resolve().parents[1]
+    sdk = Path(__file__).resolve().parents[2]
     host = sdk / "buildroot/output/host"
     env = dict(os.environ, LD_LIBRARY_PATH=str(host / "lib"))
     debugfs = str(host / "sbin/debugfs")
@@ -94,7 +96,7 @@ def main():
             "/opt/gc2093-test/gc2093-photo": "middleware/v2/sample/sensor_test/sensor_test",
             "/opt/gc2093-test/soph_mipi_rx.ko": "osdrv/interdrv/v2/cif/soph_mipi_rx.ko",
             "/opt/gc2093-test/README.md": "licheervnano-dev-log/gc2093-validation.md",
-            "/etc/gc2093-photo.ini": "licheervnano-dev-log/gc2093-photo.ini",
+            "/etc/gc2093-photo.ini": "demo/licheervnano/gc2093-photo.ini",
             "/mnt/system/ko/loadsystemko.sh": overlay + "/mnt/system/ko/loadsystemko.sh",
             "/mnt/system/ko/soph_mipi_rx.ko": "osdrv/interdrv/v2/cif/soph_mipi_rx.ko",
             "/mnt/system/ko/soph_mipi_tx.ko": "osdrv/interdrv/v2/vo/soph_mipi_tx.ko",
@@ -103,7 +105,7 @@ def main():
             "/opt/auo620-test/sample_dsi": "middleware/v2/sample/mipi_tx/sample_dsi",
             "/opt/auo620-test/soph_mipi_tx.ko": "osdrv/interdrv/v2/vo/soph_mipi_tx.ko",
             "/opt/auo620-test/soph_vpss.ko": "osdrv/interdrv/v2/vpss/soph_vpss.ko",
-            "/opt/auo620-test/auo620-test.sh": "licheervnano-dev-log/auo620-test.sh",
+            "/opt/auo620-test/auo620-test.sh": "demo/licheervnano/auo620-test.sh",
             "/opt/auo620-test/README.md": "licheervnano-dev-log/auo620-validation.md",
             "/etc/init.d/S49ntp": "buildroot/output/target/etc/init.d/S49ntp",
             "/etc/ntp.conf": "buildroot/package/ntp/ntpd.etc.conf",
@@ -115,7 +117,7 @@ def main():
             "gc2093-photo.ini", "gc2093-photo.sh", "gc2093-video.sh",
             "gc2093-ctl.sh", "gc2093-raw-preview.py",
         ):
-            matches["/opt/gc2093-test/" + name] = "licheervnano-dev-log/" + name
+            matches["/opt/gc2093-test/" + name] = "demo/licheervnano/" + name
         for name in ("S00kmod", "S02config", "S04backlight", "S08usbdev", "S30gadget_nic",
                      "S31rndis_internet", "S99gc2093-web"):
             matches["/etc/init.d/" + name] = overlay + "/etc/init.d/" + name
@@ -132,6 +134,27 @@ def main():
             symbols = subprocess.check_output(
                 ["readelf", "-Ws", str(dump("/opt/lvgl-demo/lvgl-demo"))], text=True)
             assert re.search(r"FUNC.*\blv_demo_benchmark$", symbols, re.M), "Not the official benchmark"
+        video_present = "Inode:" in metadata("/opt/auo620-player/auo620-video")
+        assert not args.require_video or video_present, "Required video player is missing"
+        if video_present:
+            matches.update({
+                "/opt/auo620-player/auo620-video":
+                    "install/soc_sg2002_licheervnano_sd/development/auo620-player/auo620-video",
+                "/opt/auo620-player/auo620-player.py": "demo/licheervnano/auo620-player.py",
+                "/opt/auo620-player/auo620-video-start": "demo/licheervnano/auo620-video-start",
+                "/etc/init.d/S98auo620-video": overlay + "/etc/init.d/S98auo620-video",
+                "/etc/auo620-video.conf": overlay + "/etc/auo620-video.conf",
+            })
+            for path in ("/opt/auo620-player/auo620-video", "/opt/auo620-player/auo620-player.py",
+                         "/opt/auo620-player/auo620-video-start", "/etc/init.d/S98auo620-video"):
+                assert "Mode:  0755" in metadata(path), path
+            elf = subprocess.check_output(
+                ["readelf", "-h", "-l", str(dump("/opt/auo620-player/auo620-video"))], text=True)
+            assert "RISC-V" in elf and "ELF64" in elf and "INTERP" not in elf
+            compile(dump("/opt/auo620-player/auo620-player.py").read_text(), "auo620-player.py", "exec")
+            for path in ("/opt/auo620-player/auo620-video-start", "/etc/init.d/S98auo620-video",
+                         "/etc/auo620-video.conf"):
+                subprocess.run(["sh", "-n", str(dump(path))], check=True)
         for remote, source in matches.items():
             data = dump(remote).read_bytes()
             assert data == (sdk / source).read_bytes(), "Source mismatch: " + remote
@@ -177,6 +200,8 @@ def main():
         libraries = set()
         pending = ["/usr/bin/python3", "/usr/bin/ffmpeg", "/usr/sbin/ntpd",
                    "/usr/sbin/sshd", "/usr/bin/ssh-keygen"]
+        if video_present:
+            pending.append("/usr/bin/ffprobe")
         while pending:
             path = resolve(pending.pop())
             if path in libraries:

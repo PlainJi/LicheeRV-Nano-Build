@@ -179,7 +179,7 @@ docker run --rm --pull never --user "$(id -u):$(id -g)" \
   --volume "$PWD:$PWD" --workdir "$PWD" \
   --env PAGER=cat --env DEBUGFS_PAGER=cat --entrypoint /bin/bash \
   licheervnano-build-ubuntu:22.04 \
-  LicheeRV-Nano-sdk/licheervnano-dev-log/package-auo620-test.sh \
+  LicheeRV-Nano-sdk/demo/licheervnano/package-auo620-test.sh \
   LicheeRV-Nano-sdk/install/soc_sg2002_licheervnano_sd/images/2026-11-08-06-23-a84002.img
 ```
 

@@ -36,7 +36,7 @@ class DisplayStartupTests(unittest.TestCase):
             self.assertIn("duration argument", result.stderr)
 
     def test_driver_boot_loading_preserves_camera_guards_and_reports_failure(self):
-        sdk = Path(__file__).resolve().parents[1]
+        sdk = Path(__file__).resolve().parents[2]
         overlay = sdk / "buildroot/board/cvitek/SG200X/overlay"
         for relative in ("etc/init.d/S00kmod", "mnt/system/ko/loadsystemko.sh"):
             source = (overlay / relative).read_text()
@@ -73,7 +73,7 @@ class DisplayStartupTests(unittest.TestCase):
                             self.assertIn("MIPI driver failed", result.stderr)
 
     def test_boot_pwm_does_not_reclaim_application_backlight(self):
-        sdk = Path(__file__).resolve().parents[1]
+        sdk = Path(__file__).resolve().parents[2]
         source = (sdk / "buildroot/board/cvitek/SG200X/overlay/etc/init.d/S04backlight").read_text()
         with tempfile.TemporaryDirectory() as directory:
             panel = Path(directory) / "panel"
